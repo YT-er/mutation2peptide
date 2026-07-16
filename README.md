@@ -1,0 +1,193 @@
+# mutation2peptide
+
+`mutation2peptide` 将单个患者的 somatic、germline 小变异与转录本、read-backed phasing 信息结合，重建个体化 WT/MT 蛋白，并生成覆盖体细胞改变区域的突变肽。首版提供五个可独立复跑的阶段：`validate`、`normalize`、`phase`、`annotate` 和 `build`。
+
+项目只负责变异到蛋白/肽段的重建和溯源，不执行变异检测、RNA 分析、HLA 分型或 MHC 结合预测。内部坐标统一为 0-based 半开区间，VCF/GTF 边界按各自规范转换。
+
+## 固定参考与支持范围
+
+- 基因组：GRCh38.p14
+- 注释：GENCODE v50
+- VEP 工具与 offline cache：Ensembl 116，二者版本必须一致
+- 染色体：chr1–22、chrX、chrY；输入自动兼容 `1` 与 `chr1` 两种命名
+- 小变异：去除 REF/ALT 公共前后缀后，事件长度必须小于 50 bp
+- 变异类型：SNV、MNV、insertion、deletion、delins
+- 蛋白后果：missense、in-frame indel、frameshift、stop-gain、stop-loss 及顺式组合
+- 转录本：全部 CDS 完整的 `protein_coding` 转录本；MANE、canonical、APPRIS 仅用于标注和排序
+
+不处理线粒体、patch、ALT、decoy 或未定位序列。
+
+## 安装
+
+需要 Python 3.12：
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+```
+
+开发和测试环境：
+
+```bash
+python -m pip install -e '.[dev]'
+python -m ruff check src tests
+python -m pytest
+```
+
+还需要用户自行安装并加入 `PATH`：
+
+- `bcftools`
+- `whatshap`
+- Ensembl VEP 116
+
+参考 FASTA、FAI、GENCODE GTF 和 VEP cache 均由用户显式提供；程序不会下载资源或安装外部命令。
+
+## 输入约束
+
+- 一个单样本 somatic VCF 和一个单样本 germline VCF
+- 两个 VCF 都必须声明并提供 `FORMAT/GT`
+- 只处理精确的 `FILTER=PASS`；`.` 或其他 FILTER 均拒绝
+- 一个已排序且已索引的肿瘤 BAM/CRAM，用于 WhatsHap 相位分析
+- somatic VCF 样本名必须存在于 BAM/CRAM 的 `RG/SM`
+- FASTA 必须有 `.fai`；CRAM 解码使用同一 FASTA
+- 不接受多样本 VCF
+
+## 五阶段用法
+
+以下路径仅为示例。每个阶段都显式指定输入和输出，不覆盖原始文件。
+
+### 1. validate
+
+验证 VCF、GT、BAM/CRAM 与索引、FASTA/FAI、GRCh38 主染色体长度、GENCODE v50、VEP/cache 116 及外部命令：
+
+```bash
+mutation2peptide validate \
+  --somatic-vcf somatic.vcf.gz \
+  --germline-vcf germline.vcf.gz \
+  --alignment tumor.bam \
+  --reference-fasta GRCh38.p14.fa \
+  --gtf gencode.v50.annotation.gtf.gz \
+  --vep-cache /path/to/vep-cache \
+  --output validation.json
+```
+
+存在错误时仍写出 JSON 报告，但命令返回非零。
+
+### 2. normalize
+
+`bcftools norm` 用于 REF 校验、左对齐和多等位拆分：
+
+```bash
+mutation2peptide normalize \
+  --somatic-vcf somatic.vcf.gz \
+  --germline-vcf germline.vcf.gz \
+  --reference-fasta GRCh38.p14.fa \
+  --somatic-output somatic.normalized.vcf.gz \
+  --germline-output germline.normalized.vcf.gz \
+  --rejected-output normalize.rejected.tsv
+```
+
+实际参数为 `bcftools norm -f ... -c e -m -any`，不使用 `-a`，因此不会主动拆散 MNV/delins。完全重复记录合并并保留全部原始 ID；同一 allele 同时标为 somatic 和 germline 时两边均以 `classification_conflict` 拒绝；独立重叠记录拒绝。输出 VCF 自动 bgzip 压缩并建立 `.tbi`。
+
+### 3. phase
+
+合并规范化 VCF，并用 WhatsHap 对异质位点重新做 read-backed phasing：
+
+```bash
+mutation2peptide phase \
+  --somatic-vcf somatic.normalized.vcf.gz \
+  --germline-vcf germline.normalized.vcf.gz \
+  --alignment tumor.bam \
+  --reference-fasta GRCh38.p14.fa \
+  --output-vcf patient.phased.vcf.gz \
+  --rejected-output phase.rejected.tsv
+```
+
+WhatsHap 的 GT/PS 优先。WhatsHap 未定相时，只在同一个来源 VCF 内恢复原有 phase block；两个输入文件中同名 PS 不会直接关联。统一 VCF 使用 somatic 样本作为逻辑样本，并保留来源、原始 ID/allele、输入 GT/PS 和相位来源。
+
+### 4. annotate
+
+使用 VEP 116 offline cache 注释全部转录本，不使用 `--pick`：
+
+```bash
+mutation2peptide annotate \
+  --input-vcf patient.phased.vcf.gz \
+  --reference-fasta GRCh38.p14.fa \
+  --vep-cache /path/to/vep-cache \
+  --output-vcf patient.annotated.vcf.gz
+```
+
+命令启用版本化转录本 ID、symbol、MANE、canonical、APPRIS、TSL 和 reference check。VEP 决定逐转录本 consequence 和标签；联合序列始终由 FASTA 与 GTF 在 `build` 阶段内部重建。
+
+### 5. build
+
+`--peptide-lengths` 必填且没有默认值：
+
+```bash
+mutation2peptide build \
+  --annotated-vcf patient.annotated.vcf.gz \
+  --reference-fasta GRCh38.p14.fa \
+  --gtf gencode.v50.annotation.gtf.gz \
+  --peptide-lengths 8,9,10,11 \
+  --output-dir results
+```
+
+需要查看外部命令时，将全局选项放在子命令前，例如 `mutation2peptide --verbose normalize ...`。
+
+## 相位、WT 和翻译规则
+
+- 相同 PS 且 ALT 位于相同 allele order 的变异视为顺式；相反 allele order 视为反式。
+- 不同或缺失 PS 的关系为未知，不跨 block 组合。
+- 纯合 ALT 应用于所有对应候选单倍型。
+- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。同一转录本还有相位未知的编码变异时标记 `phase_incomplete`。
+- WT 保留候选单倍型上的 germline 变异并移除全部 somatic；MT 在 WT 背景上加入该候选的 somatic 组合。
+- 变异按 cDNA 坐标一次性应用，支持相邻变异、indel 偏移及 reading frame 恢复。
+- frameshift 和 stop-loss 翻译到首个新终止密码子，必要时进入 3′UTR；转录本末端仍无终止密码子时标记 `no_terminal_stop`。
+- splice、start-loss 及跨 exon/intron 边界的复杂记录按转录本拒绝。
+- 只输出覆盖 somatic 改变区域或新连接点的 MT 肽。WT 使用局部坐标锚点提取同长度窗口；纯新生区域没有可靠锚点时 WT 留空。
+- 相同肽序列的不同转录本、变异集合、单倍型或位置来源不合并。
+
+## build 输出
+
+- `peptides.tsv`：MT/WT 肽、位置、基因/转录本、组成变异、phase set/相位来源、后果和警告
+- `peptides.fasta`：每个来源独立保存 MT，以及存在时的 WT
+- `proteins.fasta`：每个候选的完整 WT/MT 蛋白
+- `candidates.jsonl`：逐候选保存完整结构化溯源
+- `run.json`：输入 SHA-256、参考版本、工具版本、参数、统计、逐变异 outcome 和输出清单
+- `rejected.tsv`：build 阶段逐记录/转录本拒绝原因
+
+前序阶段的拒绝表由对应命令单独保存。单条坏记录拒绝后继续；文件格式错误、参考不匹配或外部命令失败立即终止并返回非零。没有候选肽属于成功运行，统计为 0 且返回 0。所有最终文件先写临时文件，再原子重命名。
+
+## 当前不支持
+
+- 多样本 VCF
+- CNV、LOH、肿瘤纯度和亚克隆拷贝数
+- RNA 表达、RNA 相位及异常剪接重建
+- start-loss 的替代起始位点
+- 结构变异、融合及事件长度大于或等于 50 bp 的变异
+- 线粒体、patch、ALT、decoy
+- chrX/chrY 的性别、PAR 和倍性校验
+- HLA 分型、MHC 结合、抗原加工和免疫原性预测
+
+## 项目结构
+
+```text
+src/mutation2peptide/   Python 包与五阶段 CLI
+tests/unit/             坐标、序列、相位和肽段单元测试
+tests/integration/      合成数据 build 与可选外部工具测试
+tests/fixtures/         最小合成 FASTA、GENCODE GTF 和 annotated VCF
+.github/workflows/      Python 3.12 CI
+```
+
+测试中的 BAM/BAI 由合成 read 在临时目录生成。默认测试模拟外部流程边界；检测到 `bcftools`、WhatsHap 或 VEP 时会额外执行版本命令集成测试。
+
+## 官方参考
+
+- [NCBI GRCh38.p14](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000001405.40/)
+- [GENCODE Human Release 50](https://www.gencodegenes.org/human/release_50.html)
+- [Ensembl Variant Effect Predictor](https://www.ensembl.org/info/docs/tools/vep/index.html)
+- [VEP cache](https://www.ensembl.org/info/docs/tools/vep/script/vep_cache.html)
+- [bcftools norm](https://samtools.github.io/bcftools/bcftools#norm)
+- [WhatsHap documentation](https://whatshap.readthedocs.io/en/latest/)
+- [VCF v4.5 specification](https://samtools.github.io/hts-specs/VCFv4.5.pdf)

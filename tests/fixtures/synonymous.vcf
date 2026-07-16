@@ -1,0 +1,13 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=120>
+##INFO=<ID=M2P_ORIGIN,Number=1,Type=String,Description="Variant origin">
+##INFO=<ID=M2P_SOURCE_ID,Number=1,Type=String,Description="Original record ID">
+##INFO=<ID=M2P_SOURCE_SAMPLE,Number=1,Type=String,Description="Original sample">
+##INFO=<ID=M2P_INPUT_GT,Number=1,Type=String,Description="Original genotype">
+##INFO=<ID=M2P_INPUT_PS,Number=1,Type=String,Description="Original phase set">
+##INFO=<ID=M2P_ORIGINAL_ALLELE,Number=1,Type=String,Description="Original allele">
+##INFO=<ID=M2P_PHASE_SOURCE,Number=1,Type=String,Description="Phase source">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="VEP annotations. Format: Allele|Consequence|Feature_type|Feature|SYMBOL|CANONICAL|MANE_SELECT|APPRIS">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TUMOR
+chr1	6	synonymous1	T	C	.	PASS	M2P_ORIGIN=somatic;M2P_SOURCE_ID=synonymous1;M2P_SOURCE_SAMPLE=TUMOR;M2P_INPUT_GT=0/1;M2P_ORIGINAL_ALLELE=chr1:6:T>C;M2P_PHASE_SOURCE=unknown;CSQ=C|synonymous_variant|Transcript|ENSTTEST.1|TEST|YES|ENSTTEST.1|principal1	GT	0/1

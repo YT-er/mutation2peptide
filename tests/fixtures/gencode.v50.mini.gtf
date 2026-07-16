@@ -1,0 +1,4 @@
+##description: evidence-based annotation of the human genome (GRCh38), version 50
+chr1	GENCODE	transcript	1	120	.	+	.	gene_id "ENSGTEST.1"; transcript_id "ENSTTEST"; transcript_version "1"; gene_name "TEST"; transcript_type "protein_coding"; tag "MANE_Select";
+chr1	GENCODE	exon	1	120	.	+	.	gene_id "ENSGTEST.1"; transcript_id "ENSTTEST"; transcript_version "1"; exon_number "1";
+chr1	GENCODE	CDS	1	36	.	+	0	gene_id "ENSGTEST.1"; transcript_id "ENSTTEST"; transcript_version "1";

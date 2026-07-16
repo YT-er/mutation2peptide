@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import platform
+from pathlib import Path
+
+import click
+
+from . import __version__
+from .annotation import annotate_variants
+from .outputs import assert_distinct_outputs
+from .peptides import build_results, parse_peptide_lengths
+from .phasing import phase_variants
+from .validation import (
+    validate_alignment,
+    validate_external_tools,
+    validate_gtf,
+    validate_reference,
+    validate_vcf,
+    write_validation_report,
+)
+from .variants import normalize_pair
+
+FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
+DIRECTORY = click.Path(exists=True, file_okay=False, path_type=Path)
+OUTPUT = click.Path(dir_okay=False, path_type=Path)
+
+
+def _fail(exc: Exception) -> click.ClickException:
+    return click.ClickException(str(exc))
+
+
+@click.group()
+@click.version_option(__version__)
+@click.option("--verbose", is_flag=True, help="输出外部命令和调试信息。")
+@click.pass_context
+def main(context: click.Context, verbose: bool) -> None:
+    """从 phased somatic/germline 小变异构建个体化突变蛋白和肽。"""
+
+    context.ensure_object(dict)
+    context.obj["verbose"] = verbose
+
+
+@main.command("validate")
+@click.option("--somatic-vcf", required=True, type=FILE)
+@click.option("--germline-vcf", required=True, type=FILE)
+@click.option("--alignment", required=True, type=FILE, help="肿瘤 BAM 或 CRAM。")
+@click.option("--reference-fasta", required=True, type=FILE)
+@click.option("--gtf", required=True, type=FILE)
+@click.option("--vep-cache", required=True, type=DIRECTORY)
+@click.option("--output", required=True, type=OUTPUT, help="验证报告 JSON。")
+def validate_command(
+    somatic_vcf: Path,
+    germline_vcf: Path,
+    alignment: Path,
+    reference_fasta: Path,
+    gtf: Path,
+    vep_cache: Path,
+    output: Path,
+) -> None:
+    """验证文件、参考版本、索引和外部工具。"""
+
+    try:
+        assert_distinct_outputs(
+            (somatic_vcf, germline_vcf, alignment, reference_fasta, gtf), (output,)
+        )
+    except ValueError as exc:
+        raise _fail(exc) from exc
+    issues = []
+    issues.extend(validate_vcf(somatic_vcf, "somatic_vcf"))
+    issues.extend(validate_vcf(germline_vcf, "germline_vcf"))
+    issues.extend(validate_reference(reference_fasta))
+    issues.extend(validate_gtf(gtf))
+    issues.extend(validate_alignment(alignment, reference_fasta))
+    versions, tool_issues = validate_external_tools(vep_cache)
+    issues.extend(tool_issues)
+    write_validation_report(output, issues, versions)
+    errors = [issue for issue in issues if issue.level == "error"]
+    if errors:
+        raise click.ClickException(f"验证失败，共 {len(errors)} 个错误；详情见 {output}")
+    click.echo(f"验证通过：{output}")
+
+
+@main.command("normalize")
+@click.option("--somatic-vcf", required=True, type=FILE)
+@click.option("--germline-vcf", required=True, type=FILE)
+@click.option("--reference-fasta", required=True, type=FILE)
+@click.option("--somatic-output", required=True, type=OUTPUT)
+@click.option("--germline-output", required=True, type=OUTPUT)
+@click.option("--rejected-output", required=True, type=OUTPUT)
+@click.pass_context
+def normalize_command(
+    context: click.Context,
+    somatic_vcf: Path,
+    germline_vcf: Path,
+    reference_fasta: Path,
+    somatic_output: Path,
+    germline_output: Path,
+    rejected_output: Path,
+) -> None:
+    """过滤并规范化两个单样本 VCF。"""
+
+    try:
+        normalize_pair(
+            somatic_vcf,
+            germline_vcf,
+            reference_fasta,
+            somatic_output,
+            germline_output,
+            rejected_output,
+            context.obj["verbose"],
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from exc
+    click.echo(f"规范化完成：{somatic_output}, {germline_output}")
+
+
+@main.command("phase")
+@click.option("--somatic-vcf", required=True, type=FILE)
+@click.option("--germline-vcf", required=True, type=FILE)
+@click.option("--alignment", required=True, type=FILE)
+@click.option("--reference-fasta", required=True, type=FILE)
+@click.option("--output-vcf", required=True, type=OUTPUT)
+@click.option("--rejected-output", required=True, type=OUTPUT)
+@click.pass_context
+def phase_command(
+    context: click.Context,
+    somatic_vcf: Path,
+    germline_vcf: Path,
+    alignment: Path,
+    reference_fasta: Path,
+    output_vcf: Path,
+    rejected_output: Path,
+) -> None:
+    """合并两个规范化 VCF 并使用 WhatsHap 进行 read-backed phasing。"""
+
+    try:
+        phase_variants(
+            somatic_vcf,
+            germline_vcf,
+            alignment,
+            reference_fasta,
+            output_vcf,
+            rejected_output,
+            context.obj["verbose"],
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from exc
+    click.echo(f"相位分析完成：{output_vcf}")
+
+
+@main.command("annotate")
+@click.option("--input-vcf", required=True, type=FILE)
+@click.option("--reference-fasta", required=True, type=FILE)
+@click.option("--vep-cache", required=True, type=DIRECTORY)
+@click.option("--output-vcf", required=True, type=OUTPUT)
+@click.pass_context
+def annotate_command(
+    context: click.Context,
+    input_vcf: Path,
+    reference_fasta: Path,
+    vep_cache: Path,
+    output_vcf: Path,
+) -> None:
+    """使用 VEP 116 offline cache 注释全部转录本。"""
+
+    try:
+        annotate_variants(
+            input_vcf,
+            reference_fasta,
+            vep_cache,
+            output_vcf,
+            context.obj["verbose"],
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from exc
+    click.echo(f"注释完成：{output_vcf}")
+
+
+@main.command("build")
+@click.option("--annotated-vcf", required=True, type=FILE)
+@click.option("--reference-fasta", required=True, type=FILE)
+@click.option("--gtf", required=True, type=FILE)
+@click.option(
+    "--peptide-lengths",
+    required=True,
+    help="逗号分隔的正整数，例如 8,9,10,11。",
+)
+@click.option("--output-dir", required=True, type=click.Path(file_okay=False, path_type=Path))
+def build_command(
+    annotated_vcf: Path,
+    reference_fasta: Path,
+    gtf: Path,
+    peptide_lengths: str,
+    output_dir: Path,
+) -> None:
+    """重建个体化 WT/MT 蛋白并输出突变肽。"""
+
+    try:
+        lengths = parse_peptide_lengths(peptide_lengths)
+        run = build_results(
+            annotated_vcf,
+            reference_fasta,
+            gtf,
+            lengths,
+            output_dir,
+            {"mutation2peptide": __version__, "python": platform.python_version()},
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from exc
+    statistics = run["statistics"]
+    click.echo(
+        f"构建完成：{statistics['candidates']} 个候选，"
+        f"{statistics['peptides']} 条突变肽；结果位于 {output_dir}"
+    )

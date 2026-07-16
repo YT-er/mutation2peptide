@@ -1,0 +1,15 @@
+##fileformat=VCFv4.3
+##contig=<ID=chr1,length=120>
+##INFO=<ID=M2P_ORIGIN,Number=1,Type=String,Description="Variant origin">
+##INFO=<ID=M2P_SOURCE_ID,Number=1,Type=String,Description="Original record ID">
+##INFO=<ID=M2P_SOURCE_SAMPLE,Number=1,Type=String,Description="Original sample">
+##INFO=<ID=M2P_INPUT_GT,Number=1,Type=String,Description="Original genotype">
+##INFO=<ID=M2P_INPUT_PS,Number=1,Type=String,Description="Original phase set">
+##INFO=<ID=M2P_ORIGINAL_ALLELE,Number=1,Type=String,Description="Original allele">
+##INFO=<ID=M2P_PHASE_SOURCE,Number=1,Type=String,Description="Phase source">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="VEP annotations. Format: Allele|Consequence|Feature_type|Feature|SYMBOL|CANONICAL|MANE_SELECT|APPRIS">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TUMOR
+chr1	34	stoploss1	T	C	.	PASS	M2P_ORIGIN=somatic;M2P_SOURCE_ID=stoploss1;M2P_SOURCE_SAMPLE=TUMOR;M2P_INPUT_GT=0|1;M2P_INPUT_PS=200;M2P_ORIGINAL_ALLELE=chr1:34:T>C;M2P_PHASE_SOURCE=whatshap;CSQ=C|stop_lost|Transcript|ENSTTEST.1|TEST|YES|ENSTTEST.1|principal1	GT:PS	0|1:200
+chr1	38	utr1	C	T	.	PASS	M2P_ORIGIN=germline;M2P_SOURCE_ID=utr1;M2P_SOURCE_SAMPLE=NORMAL;M2P_INPUT_GT=0|1;M2P_INPUT_PS=200;M2P_ORIGINAL_ALLELE=chr1:38:C>T;M2P_PHASE_SOURCE=whatshap;CSQ=T|3_prime_UTR_variant|Transcript|ENSTTEST.1|TEST|YES|ENSTTEST.1|principal1	GT:PS	0|1:200
