@@ -1,25 +1,39 @@
 # mutation2peptide
 
-`mutation2peptide` 将单个患者的 somatic、germline 小变异与转录本、read-backed phasing 信息结合，重建个体化 WT/MT 蛋白，并生成覆盖体细胞改变区域的突变肽。首版提供五个可独立复跑的阶段：`validate`、`normalize`、`phase`、`annotate` 和 `build`，以及独立的 `phase-evidence` 相位证据审计命令。
+English | [简体中文](README.zh-CN.md)
 
-项目只负责变异到蛋白/肽段的重建和溯源，不执行变异检测、RNA 分析、HLA 分型或 MHC 结合预测。内部坐标统一为 0-based 半开区间，VCF/GTF 边界按各自规范转换。
+`mutation2peptide` combines somatic and germline small variants from a single
+patient with transcript models and read-backed phasing information to reconstruct
+personalized wild-type (WT) and mutant (MT) proteins and generate mutant peptides
+that cover somatic changes. The initial release provides five independently
+rerunnable stages—`validate`, `normalize`, `phase`, `annotate`, and `build`—plus a
+standalone `phase-evidence` audit command.
 
-## 固定参考与支持范围
+The project is limited to variant-to-protein/peptide reconstruction and provenance.
+It does not perform variant calling, RNA analysis, HLA typing, or MHC binding
+prediction. Internal coordinates use 0-based, half-open intervals; VCF and GTF
+boundaries are converted according to their respective specifications.
 
-- 基因组：GRCh38.p14
-- 注释：GENCODE v50
-- VEP 工具与 offline cache：Ensembl 116，二者版本必须一致
-- 染色体：chr1–22、chrX、chrY；输入自动兼容 `1` 与 `chr1` 两种命名
-- 小变异：去除 REF/ALT 公共前后缀后，事件长度必须小于 50 bp
-- 变异类型：SNV、MNV、insertion、deletion、delins
-- 蛋白后果：missense、in-frame indel、frameshift、stop-gain、stop-loss 及顺式组合
-- 转录本：全部 CDS 完整的 `protein_coding` 转录本；MANE、canonical、APPRIS 仅用于标注和排序
+## Pinned Reference Data and Supported Scope
 
-不处理线粒体、patch、ALT、decoy 或未定位序列。
+- Genome: GRCh38.p14
+- Annotation: GENCODE v50
+- VEP executable and offline cache: Ensembl 116; their versions must match
+- Chromosomes: chr1–22, chrX, and chrY; both `1` and `chr1` input naming styles are
+  accepted
+- Small variants: after trimming common REF/ALT prefixes and suffixes, the event
+  length must be less than 50 bp
+- Variant types: SNV, MNV, insertion, deletion, and delins
+- Protein consequences: missense, in-frame indel, frameshift, stop-gain, stop-loss,
+  and their in-cis combinations
+- Transcripts: all `protein_coding` transcripts with a complete CDS; MANE,
+  canonical, and APPRIS are annotation and sorting attributes only
 
-## 安装
+Mitochondrial, patch, ALT, decoy, and unlocalized sequences are not processed.
 
-需要 Python 3.12：
+## Installation
+
+Python 3.12 is required:
 
 ```bash
 python3.12 -m venv .venv
@@ -27,7 +41,7 @@ source .venv/bin/activate
 python -m pip install -e .
 ```
 
-开发和测试环境：
+For development and testing:
 
 ```bash
 python -m pip install -e '.[dev]'
@@ -35,31 +49,36 @@ python -m ruff check src tests
 python -m pytest
 ```
 
-还需要用户自行安装并加入 `PATH`：
+The following tools must also be installed by the user and available on `PATH`:
 
 - `bcftools`
 - `whatshap`
 - Ensembl VEP 116
 
-参考 FASTA、FAI、GENCODE GTF 和 VEP cache 均由用户显式提供；程序不会下载资源或安装外部命令。
+The reference FASTA, FAI, GENCODE GTF, and VEP cache must be supplied explicitly.
+The program does not download resources or install external commands.
 
-## 输入约束
+## Input Requirements
 
-- 一个单样本 somatic VCF 和一个单样本 germline VCF
-- 两个 VCF 都必须声明并提供 `FORMAT/GT`
-- 只处理精确的 `FILTER=PASS`；`.` 或其他 FILTER 均拒绝
-- 一个已排序且已索引的肿瘤 BAM/CRAM，用于 WhatsHap 相位分析和独立的相位证据审计
-- somatic VCF 样本名必须存在于 BAM/CRAM 的 `RG/SM`
-- FASTA 必须有 `.fai`；CRAM 解码使用同一 FASTA
-- 不接受多样本 VCF
+- One single-sample somatic VCF and one single-sample germline VCF
+- Both VCFs must declare and provide `FORMAT/GT`
+- Only an exact `FILTER=PASS` is accepted; `.` and every other FILTER value are
+  rejected
+- One sorted and indexed tumor BAM/CRAM for WhatsHap phasing and the standalone
+  phase-evidence audit
+- The somatic VCF sample name must occur in the BAM/CRAM `RG/SM` fields
+- The FASTA must have a `.fai`; CRAM decoding uses that same FASTA
+- Multi-sample VCFs are not accepted
 
-## 五阶段用法
+## Five-Stage Workflow
 
-以下路径仅为示例。每个阶段都显式指定输入和输出，不覆盖原始文件。
+The paths below are examples. Every stage takes explicit input and output paths and
+does not overwrite the original files.
 
-### 1. validate
+### 1. `validate`
 
-验证 VCF、GT、BAM/CRAM 与索引、FASTA/FAI、GRCh38 主染色体长度、GENCODE v50、VEP/cache 116 及外部命令：
+Validate the VCFs, genotypes, BAM/CRAM and index, FASTA/FAI, GRCh38 primary
+chromosome lengths, GENCODE v50, VEP/cache 116, and external commands:
 
 ```bash
 mutation2peptide validate \
@@ -72,11 +91,12 @@ mutation2peptide validate \
   --output validation.json
 ```
 
-存在错误时仍写出 JSON 报告，但命令返回非零。
+If errors are found, the JSON report is still written, but the command exits
+nonzero.
 
-### 2. normalize
+### 2. `normalize`
 
-`bcftools norm` 用于 REF 校验、左对齐和多等位拆分：
+Use `bcftools norm` for REF validation, left alignment, and multiallelic splitting:
 
 ```bash
 mutation2peptide normalize \
@@ -88,11 +108,17 @@ mutation2peptide normalize \
   --rejected-output normalize.rejected.tsv
 ```
 
-实际参数为 `bcftools norm -f ... -c e -m -any`，不使用 `-a`，因此不会主动拆散 MNV/delins。完全重复记录合并并保留全部原始 ID；同一 allele 同时标为 somatic 和 germline 时两边均以 `classification_conflict` 拒绝；独立重叠记录拒绝。输出 VCF 自动 bgzip 压缩并建立 `.tbi`。
+The exact command uses `bcftools norm -f ... -c e -m -any`. It does not use `-a`,
+so MNVs and delins are not proactively decomposed. Exact duplicate records are
+merged while retaining every original ID. If the same allele is classified as both
+somatic and germline, it is rejected from both outputs as
+`classification_conflict`; independently overlapping records are also rejected.
+Output VCFs are bgzip-compressed and receive `.tbi` indexes automatically.
 
-### 3. phase
+### 3. `phase`
 
-合并规范化 VCF，并用 WhatsHap 对异质位点重新做 read-backed phasing：
+Merge the normalized VCFs and rerun read-backed phasing on heterozygous sites with
+WhatsHap:
 
 ```bash
 mutation2peptide phase \
@@ -104,11 +130,15 @@ mutation2peptide phase \
   --rejected-output phase.rejected.tsv
 ```
 
-WhatsHap 的 GT/PS 优先。WhatsHap 未定相时，只在同一个来源 VCF 内恢复原有 phase block；两个输入文件中同名 PS 不会直接关联。统一 VCF 使用 somatic 样本作为逻辑样本，并保留来源、原始 ID/allele、输入 GT/PS 和相位来源。
+WhatsHap GT/PS takes precedence. When WhatsHap leaves a site unphased, an original
+phase block is restored only within the same source VCF; matching PS values from
+the two input files are not linked directly. The unified VCF uses the somatic
+sample as its logical sample and retains the source, original ID/allele, input
+GT/PS, and phasing source.
 
-### 4. annotate
+### 4. `annotate`
 
-使用 VEP 116 offline cache 注释全部转录本，不使用 `--pick`：
+Annotate all transcripts with the VEP 116 offline cache, without `--pick`:
 
 ```bash
 mutation2peptide annotate \
@@ -118,11 +148,14 @@ mutation2peptide annotate \
   --output-vcf patient.annotated.vcf.gz
 ```
 
-命令启用版本化转录本 ID、symbol、MANE、canonical、APPRIS、TSL 和 reference check。VEP 决定逐转录本 consequence 和标签；联合序列始终由 FASTA 与 GTF 在 `build` 阶段内部重建。
+The command enables versioned transcript IDs, symbol, MANE, canonical, APPRIS,
+TSL, and reference checking. VEP determines per-transcript consequences and
+labels; combined sequences are always reconstructed internally from the FASTA and
+GTF during `build`.
 
-### 5. build
+### 5. `build`
 
-`--peptide-lengths` 必填且没有默认值：
+`--peptide-lengths` is required and has no default:
 
 ```bash
 mutation2peptide build \
@@ -133,11 +166,15 @@ mutation2peptide build \
   --output-dir results
 ```
 
-需要查看外部命令时，将全局选项放在子命令前，例如 `mutation2peptide --verbose normalize ...`。
+To inspect external commands, place the global option before the subcommand, for
+example: `mutation2peptide --verbose normalize ...`.
 
-## 独立相位证据审计
+## Standalone Phase-Evidence Audit
 
-`phase-evidence` 从 `phase` 生成的统一 VCF 和肿瘤 BAM/CRAM 中提取 fragment 级 read-backed 证据。它只生成审计报告，不修改 GT/PS、不写回 VCF、不替代 WhatsHap，也不改变后续 `annotate` 或 `build` 的行为。
+`phase-evidence` extracts fragment-level, read-backed evidence from the unified VCF
+created by `phase` and a tumor BAM/CRAM. It only produces an audit report: it does
+not modify GT/PS, write back to the VCF, replace WhatsHap, or change the behavior of
+downstream `annotate` or `build` stages.
 
 ```bash
 mutation2peptide phase-evidence \
@@ -151,74 +188,122 @@ mutation2peptide phase-evidence \
   --min-dominant-fraction 0.8
 ```
 
-只分析异质、双等位、长度小于 50 bp 的 SNV、MNV、insertion、deletion 和 delins。变异对必须被同一个 read 或 proper mate fragment 共同覆盖，并且至少包含一个 somatic，因此输出 somatic–somatic 和 somatic–germline 证据，不输出 germline–germline 组合；没有桥接 fragment 的变异对不输出零证据行。proper、同染色体的 primary mates 合并为一个 fragment；improper pair、跨染色体 mate 和缺失 mate 不用于跨 read 桥接。
+Only heterozygous, biallelic SNVs, MNVs, insertions, deletions, and delins shorter
+than 50 bp are analyzed. A variant pair must be jointly covered by the same read or
+proper mate fragment and must contain at least one somatic variant. The output
+therefore contains somatic–somatic and somatic–germline evidence, but not
+germline–germline pairs; pairs without a bridging fragment do not produce
+zero-evidence rows. Proper, same-chromosome primary mates are merged into one
+fragment. Improper pairs, cross-chromosome mates, and missing mates are not used
+for cross-read bridging.
 
-默认要求 MAPQ ≥20、参与 allele 判型的碱基 BQ ≥20，并排除 unmapped、secondary、supplementary、QC-fail 和 duplicate reads。可用 `--include-duplicates` 显式纳入 duplicate。indel 局部窗口中存在其他邻近变异时，只有局部序列仍能唯一区分 REF 与 ALT haplotype 才进行判型；不能唯一归属的 allele 记为 `OTHER`。覆盖不完整、缺少 indel 两侧锚点或质量不足时记为 `NO_CALL`。
+By default, MAPQ must be at least 20 and bases used for allele assignment must have
+BQ of at least 20. Unmapped, secondary, supplementary, QC-fail, and duplicate
+reads are excluded. Use `--include-duplicates` to include duplicates explicitly.
+When other nearby variants occur in an indel's local window, an allele is assigned
+only if the local sequence still uniquely distinguishes the REF and ALT
+haplotypes; an allele that cannot be assigned uniquely is recorded as `OTHER`.
+Incomplete coverage, missing anchors on either side of an indel, and insufficient
+quality are recorded as `NO_CALL`.
 
-相位投票规则：
+Phasing votes follow these rules:
 
-- `ALT/ALT` 支持 cis。
-- `REF/ALT` 和 `ALT/REF` 支持 trans。
-- `REF/REF` 仅报告，不参与投票。
-- 至少需要 3 个携带 ALT 的 informative fragments，且优势方向比例必须达到 80%；否则分别标记为 `insufficient` 或 `conflicting`。
-- 同时根据 VCF 的 phased GT/PS 计算 `vcf_relation`，并输出 `concordant`、`discordant` 或 `not_assessable`。
+- `ALT/ALT` supports cis.
+- `REF/ALT` and `ALT/REF` support trans.
+- `REF/REF` is reported but does not vote.
+- At least three ALT-bearing informative fragments are required, and the
+  dominant-relation fraction must reach 80%; otherwise the evidence is labeled
+  `insufficient` or `conflicting`, respectively.
+- `vcf_relation` is also derived from phased GT/PS in the VCF, and the comparison
+  is reported as `concordant`, `discordant`, or `not_assessable`.
 
-固定输出：
+Fixed outputs:
 
-- `phase_evidence.tsv`：逐变异对汇总 fragment 计数、cis/trans 支持、证据判定、VCF 判定和一致性。
-- `fragments.jsonl`：保留原始 query name、RG、segment 坐标/CIGAR、逐位点判型及其参与的变异对；纯 `NO_CALL` fragment 不写入明细。
-- `run.json`：输入、样本、软件版本、参数、过滤原因、判型计数和输出清单。
+- `phase_evidence.tsv`: per-variant-pair fragment counts, cis/trans support,
+  evidence call, VCF call, and concordance
+- `fragments.jsonl`: original query name, RG, segment coordinates/CIGAR,
+  per-site allele assignments, and associated variant pairs; fragments containing
+  only `NO_CALL` assignments are omitted
+- `run.json`: inputs, sample, software versions, parameters, filtering reasons,
+  allele-assignment counts, and output inventory
 
-没有可评估的变异对属于成功运行，会生成带表头的空 TSV、空 JSONL 和统计文件。肿瘤内存在亚克隆、污染或混合克隆时，同一变异对可能同时出现 cis 和 trans 样信号；该报告是 read-level 证据汇总，不能单独证明克隆结构。
+A run with no evaluable variant pairs is successful and produces a header-only
+TSV, an empty JSONL file, and the statistics file. Subclones, contamination, or
+mixed clones within a tumor can produce both cis-like and trans-like signals for
+the same pair. This report summarizes read-level evidence and cannot establish
+clonal structure on its own.
 
-## 相位、WT 和翻译规则
+## Phasing, WT, and Translation Rules
 
-- 相同 PS 且 ALT 位于相同 allele order 的变异视为顺式；相反 allele order 视为反式。
-- 不同或缺失 PS 的关系为未知，不跨 block 组合。
-- 纯合 ALT 应用于所有对应候选单倍型。
-- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。同一转录本还有相位未知的编码变异时标记 `phase_incomplete`。
-- WT 保留候选单倍型上的 germline 变异并移除全部 somatic；MT 在 WT 背景上加入该候选的 somatic 组合。
-- 变异按 cDNA 坐标一次性应用，支持相邻变异、indel 偏移及 reading frame 恢复。
-- frameshift 和 stop-loss 翻译到首个新终止密码子，必要时进入 3′UTR；转录本末端仍无终止密码子时标记 `no_terminal_stop`。
-- splice、start-loss 及跨 exon/intron 边界的复杂记录按转录本拒绝。
-- 只输出覆盖 somatic 改变区域或新连接点的 MT 肽。WT 使用局部坐标锚点提取同长度窗口；纯新生区域没有可靠锚点时 WT 留空。
-- 相同肽序列的不同转录本、变异集合、单倍型或位置来源不合并。
+- Variants with the same PS and ALT in the same allele order are in cis; variants
+  with opposite allele orders are in trans.
+- A relationship with different or missing PS values is unknown, and variants are
+  not combined across blocks.
+- A homozygous ALT is applied to every corresponding candidate haplotype.
+- An unphased somatic variant produces its own candidate and is combined only with
+  homozygous or explicitly in-cis variants. If the same transcript contains
+  another coding variant with unknown phase, the candidate is labeled
+  `phase_incomplete`.
+- WT retains germline variants on the candidate haplotype and removes all somatic
+  variants. MT adds the candidate's somatic combination to that WT background.
+- Variants are applied together in cDNA coordinates, supporting adjacent variants,
+  indel offsets, and reading-frame restoration.
+- Frameshifts and stop-loss variants are translated to the first new stop codon,
+  entering the 3′ UTR when necessary. If the transcript still has no terminal stop,
+  it is labeled `no_terminal_stop`.
+- Splice variants, start-loss variants, and complex records spanning exon/intron
+  boundaries are rejected per transcript.
+- Only MT peptides covering a somatic change or a newly created sequence junction
+  are emitted. A same-length WT window is extracted with local coordinate anchors;
+  WT is empty when a purely novel region has no reliable anchor.
+- Identical peptide sequences from distinct transcripts, variant sets, haplotypes,
+  or positions remain separate.
 
-## build 输出
+## `build` Outputs
 
-- `peptides.tsv`：MT/WT 肽、位置、基因/转录本、组成变异、phase set/相位来源、后果和警告
-- `peptides.fasta`：每个来源独立保存 MT，以及存在时的 WT
-- `proteins.fasta`：每个候选的完整 WT/MT 蛋白
-- `candidates.jsonl`：逐候选保存完整结构化溯源
-- `run.json`：输入 SHA-256、参考版本、工具版本、参数、统计、逐变异 outcome 和输出清单
-- `rejected.tsv`：build 阶段逐记录/转录本拒绝原因
+- `peptides.tsv`: MT/WT peptides, positions, gene/transcript, constituent variants,
+  phase set/source, consequences, and warnings
+- `peptides.fasta`: separate MT records for every provenance, plus WT where
+  available
+- `proteins.fasta`: complete WT/MT proteins for every candidate
+- `candidates.jsonl`: full structured provenance for every candidate
+- `run.json`: input SHA-256 values, reference versions, tool versions, parameters,
+  statistics, per-variant outcomes, and output inventory
+- `rejected.tsv`: per-record/per-transcript rejection reasons from `build`
 
-前序阶段的拒绝表由对应命令单独保存。单条坏记录拒绝后继续；文件格式错误、参考不匹配或外部命令失败立即终止并返回非零。没有候选肽属于成功运行，统计为 0 且返回 0。所有最终文件先写临时文件，再原子重命名。
+Earlier stages save their own rejection tables. A bad individual record is
+rejected and processing continues; malformed files, reference mismatches, and
+external-command failures terminate immediately with a nonzero exit status. A run
+with zero candidate peptides is successful, reports a count of zero, and returns
+0. Every final file is written to a temporary file and then renamed atomically.
 
-## 当前不支持
+## Currently Unsupported
 
-- 多样本 VCF
-- CNV、LOH、肿瘤纯度和亚克隆拷贝数
-- RNA 表达、RNA 相位及异常剪接重建
-- start-loss 的替代起始位点
-- 结构变异、融合及事件长度大于或等于 50 bp 的变异
-- 线粒体、patch、ALT、decoy
-- chrX/chrY 的性别、PAR 和倍性校验
-- HLA 分型、MHC 结合、抗原加工和免疫原性预测
+- Multi-sample VCFs
+- CNV, LOH, tumor purity, and subclonal copy number
+- RNA expression, RNA phasing, and aberrant-splicing reconstruction
+- Alternative start sites for start-loss variants
+- Structural variants, fusions, and variants with event length greater than or
+  equal to 50 bp
+- Mitochondrial, patch, ALT, and decoy sequences
+- Sex, PAR, and ploidy validation for chrX/chrY
+- HLA typing, MHC binding, antigen processing, and immunogenicity prediction
 
-## 项目结构
+## Project Layout
 
 ```text
-src/mutation2peptide/   Python 包、五阶段 CLI 与 phase-evidence 审计命令
-tests/unit/             坐标、序列、相位和肽段单元测试
-tests/integration/      合成数据 build 与可选外部工具测试
-tests/fixtures/         最小合成 FASTA、GENCODE GTF 和 annotated VCF
+src/mutation2peptide/   Python package, five-stage CLI, and phase-evidence audit
+tests/unit/             Unit tests for coordinates, sequence, phasing, and peptides
+tests/integration/      Synthetic build tests and optional external-tool tests
+tests/fixtures/         Minimal synthetic FASTA, GENCODE GTF, and annotated VCF
 .github/workflows/      Python 3.12 CI
 ```
 
-测试中的 BAM/BAI 由合成 read 在临时目录生成。默认测试模拟外部流程边界；检测到 `bcftools`、WhatsHap 或 VEP 时会额外执行版本命令集成测试。
+Test BAM/BAI files are generated from synthetic reads in temporary directories.
+The default test suite simulates external workflow boundaries; when `bcftools`,
+WhatsHap, or VEP is detected, additional command/version integration tests run.
 
-## 官方参考
+## Official References
 
 - [NCBI GRCh38.p14](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000001405.40/)
 - [GENCODE Human Release 50](https://www.gencodegenes.org/human/release_50.html)
