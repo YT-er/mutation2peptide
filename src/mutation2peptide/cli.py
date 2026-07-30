@@ -9,6 +9,7 @@ from . import __version__
 from .annotation import annotate_variants
 from .outputs import assert_distinct_outputs
 from .peptides import build_results, parse_peptide_lengths
+from .phase_evidence import generate_phase_evidence
 from .phasing import phase_variants
 from .validation import (
     validate_alignment,
@@ -146,6 +147,67 @@ def phase_command(
     except (OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from exc
     click.echo(f"相位分析完成：{output_vcf}")
+
+
+@main.command("phase-evidence")
+@click.option("--phased-vcf", required=True, type=FILE)
+@click.option("--alignment", required=True, type=FILE, help="肿瘤 BAM 或 CRAM。")
+@click.option("--reference-fasta", required=True, type=FILE)
+@click.option(
+    "--output-dir", required=True, type=click.Path(file_okay=False, path_type=Path)
+)
+@click.option("--min-mapq", default=20, show_default=True, type=click.IntRange(min=0))
+@click.option(
+    "--min-base-quality", default=20, show_default=True, type=click.IntRange(min=0)
+)
+@click.option(
+    "--min-informative-fragments",
+    default=3,
+    show_default=True,
+    type=click.IntRange(min=1),
+)
+@click.option(
+    "--min-dominant-fraction",
+    default=0.8,
+    show_default=True,
+    type=click.FloatRange(min=0.0, max=1.0, min_open=True),
+)
+@click.option("--include-duplicates", is_flag=True, help="纳入 duplicate reads。")
+@click.pass_context
+def phase_evidence_command(
+    context: click.Context,
+    phased_vcf: Path,
+    alignment: Path,
+    reference_fasta: Path,
+    output_dir: Path,
+    min_mapq: int,
+    min_base_quality: int,
+    min_informative_fragments: int,
+    min_dominant_fraction: float,
+    include_duplicates: bool,
+) -> None:
+    """独立报告 read-backed 相位证据，不修改 VCF 的 GT/PS。"""
+
+    try:
+        run = generate_phase_evidence(
+            phased_vcf,
+            alignment,
+            reference_fasta,
+            output_dir,
+            min_mapq,
+            min_base_quality,
+            min_informative_fragments,
+            min_dominant_fraction,
+            include_duplicates,
+            context.obj["verbose"],
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from exc
+    statistics = run["statistics"]
+    click.echo(
+        f"相位证据完成：{statistics['pairs']} 个变异对，"
+        f"{statistics['fragments_emitted']} 个片段；结果位于 {output_dir}"
+    )
 
 
 @main.command("annotate")

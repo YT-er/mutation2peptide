@@ -1,6 +1,6 @@
 # mutation2peptide
 
-`mutation2peptide` 将单个患者的 somatic、germline 小变异与转录本、read-backed phasing 信息结合，重建个体化 WT/MT 蛋白，并生成覆盖体细胞改变区域的突变肽。首版提供五个可独立复跑的阶段：`validate`、`normalize`、`phase`、`annotate` 和 `build`。
+`mutation2peptide` 将单个患者的 somatic、germline 小变异与转录本、read-backed phasing 信息结合，重建个体化 WT/MT 蛋白，并生成覆盖体细胞改变区域的突变肽。首版提供五个可独立复跑的阶段：`validate`、`normalize`、`phase`、`annotate` 和 `build`，以及独立的 `phase-evidence` 相位证据审计命令。
 
 项目只负责变异到蛋白/肽段的重建和溯源，不执行变异检测、RNA 分析、HLA 分型或 MHC 结合预测。内部坐标统一为 0-based 半开区间，VCF/GTF 边界按各自规范转换。
 
@@ -48,7 +48,7 @@ python -m pytest
 - 一个单样本 somatic VCF 和一个单样本 germline VCF
 - 两个 VCF 都必须声明并提供 `FORMAT/GT`
 - 只处理精确的 `FILTER=PASS`；`.` 或其他 FILTER 均拒绝
-- 一个已排序且已索引的肿瘤 BAM/CRAM，用于 WhatsHap 相位分析
+- 一个已排序且已索引的肿瘤 BAM/CRAM，用于 WhatsHap 相位分析和独立的相位证据审计
 - somatic VCF 样本名必须存在于 BAM/CRAM 的 `RG/SM`
 - FASTA 必须有 `.fai`；CRAM 解码使用同一 FASTA
 - 不接受多样本 VCF
@@ -135,6 +135,42 @@ mutation2peptide build \
 
 需要查看外部命令时，将全局选项放在子命令前，例如 `mutation2peptide --verbose normalize ...`。
 
+## 独立相位证据审计
+
+`phase-evidence` 从 `phase` 生成的统一 VCF 和肿瘤 BAM/CRAM 中提取 fragment 级 read-backed 证据。它只生成审计报告，不修改 GT/PS、不写回 VCF、不替代 WhatsHap，也不改变后续 `annotate` 或 `build` 的行为。
+
+```bash
+mutation2peptide phase-evidence \
+  --phased-vcf patient.phased.vcf.gz \
+  --alignment tumor.bam \
+  --reference-fasta GRCh38.p14.fa \
+  --output-dir phase_evidence \
+  --min-mapq 20 \
+  --min-base-quality 20 \
+  --min-informative-fragments 3 \
+  --min-dominant-fraction 0.8
+```
+
+只分析异质、双等位、长度小于 50 bp 的 SNV、MNV、insertion、deletion 和 delins。变异对必须被同一个 read 或 proper mate fragment 共同覆盖，并且至少包含一个 somatic，因此输出 somatic–somatic 和 somatic–germline 证据，不输出 germline–germline 组合；没有桥接 fragment 的变异对不输出零证据行。proper、同染色体的 primary mates 合并为一个 fragment；improper pair、跨染色体 mate 和缺失 mate 不用于跨 read 桥接。
+
+默认要求 MAPQ ≥20、参与 allele 判型的碱基 BQ ≥20，并排除 unmapped、secondary、supplementary、QC-fail 和 duplicate reads。可用 `--include-duplicates` 显式纳入 duplicate。indel 局部窗口中存在其他邻近变异时，只有局部序列仍能唯一区分 REF 与 ALT haplotype 才进行判型；不能唯一归属的 allele 记为 `OTHER`。覆盖不完整、缺少 indel 两侧锚点或质量不足时记为 `NO_CALL`。
+
+相位投票规则：
+
+- `ALT/ALT` 支持 cis。
+- `REF/ALT` 和 `ALT/REF` 支持 trans。
+- `REF/REF` 仅报告，不参与投票。
+- 至少需要 3 个携带 ALT 的 informative fragments，且优势方向比例必须达到 80%；否则分别标记为 `insufficient` 或 `conflicting`。
+- 同时根据 VCF 的 phased GT/PS 计算 `vcf_relation`，并输出 `concordant`、`discordant` 或 `not_assessable`。
+
+固定输出：
+
+- `phase_evidence.tsv`：逐变异对汇总 fragment 计数、cis/trans 支持、证据判定、VCF 判定和一致性。
+- `fragments.jsonl`：保留原始 query name、RG、segment 坐标/CIGAR、逐位点判型及其参与的变异对；纯 `NO_CALL` fragment 不写入明细。
+- `run.json`：输入、样本、软件版本、参数、过滤原因、判型计数和输出清单。
+
+没有可评估的变异对属于成功运行，会生成带表头的空 TSV、空 JSONL 和统计文件。肿瘤内存在亚克隆、污染或混合克隆时，同一变异对可能同时出现 cis 和 trans 样信号；该报告是 read-level 证据汇总，不能单独证明克隆结构。
+
 ## 相位、WT 和翻译规则
 
 - 相同 PS 且 ALT 位于相同 allele order 的变异视为顺式；相反 allele order 视为反式。
@@ -173,7 +209,7 @@ mutation2peptide build \
 ## 项目结构
 
 ```text
-src/mutation2peptide/   Python 包与五阶段 CLI
+src/mutation2peptide/   Python 包、五阶段 CLI 与 phase-evidence 审计命令
 tests/unit/             坐标、序列、相位和肽段单元测试
 tests/integration/      合成数据 build 与可选外部工具测试
 tests/fixtures/         最小合成 FASTA、GENCODE GTF 和 annotated VCF
