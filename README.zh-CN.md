@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-`mutation2peptide` 将单个患者的 somatic、germline 小变异与转录本、read-backed phasing 信息结合，重建个体化 WT/MT 蛋白，并生成覆盖体细胞改变区域的突变肽。首版提供五个可独立复跑的阶段：`validate`、`normalize`、`phase`、`annotate` 和 `build`，以及独立的 `phase-evidence` 相位证据审计命令。
+`mutation2peptide` 将单个患者的 somatic、germline 小变异与转录本、read-backed phasing 信息结合，重建个体化 WT/MT 蛋白，并生成覆盖体细胞改变区域的突变肽。首版提供五个可独立复跑的阶段：`validate`、`normalize`、`phase`、`annotate` 和 `build`，以及独立的 `phase-evidence` 相位证据审计命令和 `resolve-phase` 相位决策命令。分阶段开发计划见 [ROADMAP.md](ROADMAP.md)。
 
 项目只负责变异到蛋白/肽段的重建和溯源，不执行变异检测、RNA 分析、HLA 分型或 MHC 结合预测。内部坐标统一为 0-based 半开区间，VCF/GTF 边界按各自规范转换。
 
@@ -167,11 +167,34 @@ mutation2peptide phase-evidence \
 
 固定输出：
 
-- `phase_evidence.tsv`：逐变异对汇总 fragment 计数、cis/trans 支持、证据判定、VCF 判定和一致性。
+- `phase_evidence.tsv`：逐变异对汇总 fragment 计数、cis/trans 支持、证据判定、VCF 判定、一致性、样本、phased VCF SHA-256 及本次判定阈值。
 - `fragments.jsonl`：保留原始 query name、RG、segment 坐标/CIGAR、逐位点判型及其参与的变异对；纯 `NO_CALL` fragment 不写入明细。
 - `run.json`：输入、样本、软件版本、参数、过滤原因、判型计数和输出清单。
 
 没有可评估的变异对属于成功运行，会生成带表头的空 TSV、空 JSONL 和统计文件。肿瘤内存在亚克隆、污染或混合克隆时，同一变异对可能同时出现 cis 和 trans 样信号；该报告是 read-level 证据汇总，不能单独证明克隆结构。
+
+## 独立 DNA 相位决策
+
+`resolve-phase` 合并 phased VCF 状态与 `phase_evidence.tsv` 中经过阈值判定的证据，为证据文件中已有的每个变异对输出一条决策：
+
+```bash
+mutation2peptide resolve-phase \
+  --phased-vcf patient.phased.vcf.gz \
+  --phase-evidence phase_evidence/phase_evidence.tsv \
+  --output phase_decisions.tsv
+```
+
+命令会核对样本和 phased VCF 的精确 SHA-256，重新计算 VCF 关系，并要求证据 TSV 中的 pair ID、变异、来源、GT、PS、phase source、VCF relation 和 concordance 与输入 VCF 一致；同时重新核算 fragment 汇总值及基于阈值的 DNA 关系，避免旧证据或内部不一致的证据被静默应用。没有 bridging fragment 的变异对不会被额外枚举。
+
+固定决策规则：
+
+- VCF 与 DNA 都有明确且同向的关系时，输出 `CIS` 或 `TRANS`。
+- VCF 与 DNA 都有明确但相反的关系时，输出 `CONFLICT`。
+- VCF 关系未知、DNA 关系明确时，按 DNA 输出 `CIS` 或 `TRANS`。
+- DNA 证据为 `insufficient` 时，回退到明确的 VCF 关系；VCF 也未知时输出 `UNKNOWN`。
+- DNA 证据为 `conflicting` 时始终输出 `CONFLICT`。
+
+`phase_decisions.tsv` 包含与输入绑定的稳定 `decision_id`、原始 `pair_id`、样本、phased VCF SHA-256、两个变异及其来源、最终决策、决定性证据来源、稳定理由代码、VCF 关系和 DNA 关系。只有表头的 evidence TSV 属于成功的零变异对运行。`resolve-phase` 不修改 VCF、不写 GT/PS，也不影响 `annotate` 或 `build`；接入重建属于路线图第 2 项。
 
 ## 相位、WT 和翻译规则
 
@@ -211,7 +234,7 @@ mutation2peptide phase-evidence \
 ## 项目结构
 
 ```text
-src/mutation2peptide/   Python 包、五阶段 CLI 与 phase-evidence 审计命令
+src/mutation2peptide/   Python 包、五阶段 CLI、相位证据审计与相位决策
 tests/unit/             坐标、序列、相位和肽段单元测试
 tests/integration/      合成数据 build 与可选外部工具测试
 tests/fixtures/         最小合成 FASTA、GENCODE GTF 和 annotated VCF

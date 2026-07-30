@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from click.testing import CliRunner
 from mutation2peptide.cli import main
 from mutation2peptide.models import VariantOrigin
 from mutation2peptide.phase_evidence import generate_phase_evidence
+from mutation2peptide.phase_resolution import resolve_phase
 
 
 def _reference_sequence(path: Path) -> str:
@@ -137,6 +139,11 @@ def test_phase_evidence_cli_reports_cis_trans_and_excludes_germline_pairs(
 
     rows = _read_tsv(output / "phase_evidence.tsv")
     assert len(rows) == 5
+    expected_vcf_sha256 = hashlib.sha256(phased_vcf.read_bytes()).hexdigest()
+    assert {row["sample"] for row in rows} == {"TUMOR"}
+    assert {row["phased_vcf_sha256"] for row in rows} == {expected_vcf_sha256}
+    assert {row["min_informative_fragments"] for row in rows} == {"3"}
+    assert {row["min_dominant_fraction"] for row in rows} == {"0.8"}
     assert all(not (row["origin_a"] == row["origin_b"] == "germline") for row in rows)
     somatic_pair = next(
         row for row in rows if row["origin_a"] == row["origin_b"] == "somatic"
@@ -161,13 +168,43 @@ def test_phase_evidence_cli_reports_cis_trans_and_excludes_germline_pairs(
         "ref-0",
     }
     run = json.loads((output / "run.json").read_text())
+    assert run["schema_version"] == 2
     assert run["statistics"]["pairs"] == 5
     assert run["parameters"]["min_mapq"] == 20
+    assert run["phased_vcf_sha256"] == expected_vcf_sha256
+
+    decisions = tmp_path / "phase_decisions.tsv"
+    decision_run = resolve_phase(
+        phased_vcf,
+        output / "phase_evidence.tsv",
+        decisions,
+    )
+    assert decision_run["pairs"] == 5
+    assert "CONFLICT" in {row["decision"] for row in _read_tsv(decisions)}
 
     repeated = tmp_path / "evidence-repeated"
     generate_phase_evidence(phased_vcf, bam, mini_reference, repeated)
     for name in ("phase_evidence.tsv", "fragments.jsonl"):
         assert (output / name).read_bytes() == (repeated / name).read_bytes()
+
+    precise = tmp_path / "evidence-precise-threshold"
+    generate_phase_evidence(
+        phased_vcf,
+        bam,
+        mini_reference,
+        precise,
+        min_dominant_fraction=0.8000004,
+    )
+    precise_rows = _read_tsv(precise / "phase_evidence.tsv")
+    assert {row["min_dominant_fraction"] for row in precise_rows} == {"0.8000004"}
+    assert (
+        resolve_phase(
+            phased_vcf,
+            precise / "phase_evidence.tsv",
+            tmp_path / "precise-threshold-decisions.tsv",
+        )["pairs"]
+        == 5
+    )
 
 
 def test_phase_evidence_bridges_proper_mates(

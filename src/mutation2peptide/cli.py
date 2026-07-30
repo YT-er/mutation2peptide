@@ -10,6 +10,7 @@ from .annotation import annotate_variants
 from .outputs import assert_distinct_outputs
 from .peptides import build_results, parse_peptide_lengths
 from .phase_evidence import generate_phase_evidence
+from .phase_resolution import resolve_phase
 from .phasing import phase_variants
 from .validation import (
     validate_alignment,
@@ -208,6 +209,24 @@ def phase_evidence_command(
         f"相位证据完成：{statistics['pairs']} 个变异对，"
         f"{statistics['fragments_emitted']} 个片段；结果位于 {output_dir}"
     )
+
+
+@main.command("resolve-phase")
+@click.option("--phased-vcf", required=True, type=FILE)
+@click.option("--phase-evidence", required=True, type=FILE)
+@click.option("--output", required=True, type=OUTPUT)
+def resolve_phase_command(
+    phased_vcf: Path,
+    phase_evidence: Path,
+    output: Path,
+) -> None:
+    """合并 VCF 与 DNA fragment 证据，输出独立相位决策文件。"""
+
+    try:
+        result = resolve_phase(phased_vcf, phase_evidence, output)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise _fail(exc) from exc
+    click.echo(f"相位决策完成：{result['pairs']} 个变异对；结果位于 {output}")
 
 
 @main.command("annotate")

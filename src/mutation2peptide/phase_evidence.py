@@ -22,6 +22,7 @@ from .variants import (
     canonical_contig,
     gt_string,
     is_symbolic_allele,
+    sha256_file,
 )
 
 CONTIG_RANK = {contig: index for index, contig in enumerate(SUPPORTED_CONTIGS)}
@@ -31,6 +32,10 @@ INDEL_FLANK = 10
 
 PAIR_FIELDS = (
     "pair_id",
+    "sample",
+    "phased_vcf_sha256",
+    "min_informative_fragments",
+    "min_dominant_fraction",
     "contig",
     "variant_a",
     "origin_a",
@@ -928,6 +933,7 @@ def generate_phase_evidence(
     reference_path = Path(reference_fasta)
     output_dir = Path(output_dir)
     _require_input_files(phased_vcf, alignment_path, reference_path)
+    phased_vcf_sha256 = sha256_file(phased_vcf)
     if output_dir.exists() and not output_dir.is_dir():
         raise ValueError(f"output directory is not a directory: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1089,6 +1095,15 @@ def generate_phase_evidence(
             _pair_result(pair, min_informative_fragments, min_dominant_fraction)
             for pair in ordered_pairs
         ]
+        for row in rows:
+            row.update(
+                {
+                    "sample": sample,
+                    "phased_vcf_sha256": phased_vcf_sha256,
+                    "min_informative_fragments": min_informative_fragments,
+                    "min_dominant_fraction": repr(min_dominant_fraction),
+                }
+            )
         _write_pair_tsv(pair_path, rows)
         os.replace(temporary_fragments, fragment_path)
 
@@ -1096,7 +1111,7 @@ def generate_phase_evidence(
         vcf_relations = Counter(str(row["vcf_relation"]) for row in rows)
         concordance = Counter(str(row["concordance"]) for row in rows)
         run: dict[str, object] = {
-            "schema_version": 1,
+            "schema_version": 2,
             "command": "phase-evidence",
             "inputs": {
                 "phased_vcf": str(phased_vcf.resolve()),
@@ -1104,6 +1119,7 @@ def generate_phase_evidence(
                 "reference_fasta": str(reference_path.resolve()),
             },
             "sample": sample,
+            "phased_vcf_sha256": phased_vcf_sha256,
             "parameters": {
                 "min_mapq": min_mapq,
                 "min_base_quality": min_base_quality,

@@ -7,7 +7,8 @@ patient with transcript models and read-backed phasing information to reconstruc
 personalized wild-type (WT) and mutant (MT) proteins and generate mutant peptides
 that cover somatic changes. The initial release provides five independently
 rerunnable stages—`validate`, `normalize`, `phase`, `annotate`, and `build`—plus a
-standalone `phase-evidence` audit command.
+standalone `phase-evidence` audit command and a standalone `resolve-phase`
+decision command. See [ROADMAP.md](ROADMAP.md) for the staged development plan.
 
 The project is limited to variant-to-protein/peptide reconstruction and provenance.
 It does not perform variant calling, RNA analysis, HLA typing, or MHC binding
@@ -220,7 +221,8 @@ Phasing votes follow these rules:
 Fixed outputs:
 
 - `phase_evidence.tsv`: per-variant-pair fragment counts, cis/trans support,
-  evidence call, VCF call, and concordance
+  evidence call, VCF call, concordance, sample, phased-VCF SHA-256, and the
+  decision thresholds used
 - `fragments.jsonl`: original query name, RG, segment coordinates/CIGAR,
   per-site allele assignments, and associated variant pairs; fragments containing
   only `NO_CALL` assignments are omitted
@@ -232,6 +234,43 @@ TSV, an empty JSONL file, and the statistics file. Subclones, contamination, or
 mixed clones within a tumor can produce both cis-like and trans-like signals for
 the same pair. This report summarizes read-level evidence and cannot establish
 clonal structure on its own.
+
+## Standalone DNA Phase Resolution
+
+`resolve-phase` combines the phased VCF state with the thresholded calls in
+`phase_evidence.tsv` and writes one decision for every pair present in that
+evidence file:
+
+```bash
+mutation2peptide resolve-phase \
+  --phased-vcf patient.phased.vcf.gz \
+  --phase-evidence phase_evidence/phase_evidence.tsv \
+  --output phase_decisions.tsv
+```
+
+The command verifies the sample and exact phased-VCF SHA-256, recalculates the VCF
+relation, and requires the pair ID, variants, origins, GT, PS, phase sources, VCF
+relation, and concordance in the evidence TSV to match the supplied VCF. It also
+recalculates fragment summary arithmetic and the thresholded DNA relation. This
+prevents stale or internally inconsistent evidence from being applied silently.
+It does not enumerate pairs with no bridging fragment.
+
+Decisions follow these fixed rules:
+
+- Concordant resolved VCF and DNA relations produce `CIS` or `TRANS`.
+- Opposite resolved VCF and DNA relations produce `CONFLICT`.
+- A resolved DNA relation with an unknown VCF relation produces `CIS` or `TRANS`
+  from DNA.
+- `insufficient` DNA evidence falls back to a resolved VCF relation; if the VCF
+  relation is also unknown, the result is `UNKNOWN`.
+- `conflicting` DNA evidence always produces `CONFLICT`.
+
+`phase_decisions.tsv` contains a stable input-bound `decision_id`, the source
+`pair_id`, sample, phased-VCF SHA-256, both variants and origins, the final
+decision, decisive evidence source, stable reason code, VCF relation, and DNA
+relation. A header-only evidence TSV is a successful zero-pair run.
+`resolve-phase` does not modify the VCF, write GT/PS, or affect `annotate` or
+`build`; integration with reconstruction is roadmap item 2.
 
 ## Phasing, WT, and Translation Rules
 
@@ -292,7 +331,7 @@ with zero candidate peptides is successful, reports a count of zero, and returns
 ## Project Layout
 
 ```text
-src/mutation2peptide/   Python package, five-stage CLI, and phase-evidence audit
+src/mutation2peptide/   Python package, five-stage CLI, audit, and phase decisions
 tests/unit/             Unit tests for coordinates, sequence, phasing, and peptides
 tests/integration/      Synthetic build tests and optional external-tool tests
 tests/fixtures/         Minimal synthetic FASTA, GENCODE GTF, and annotated VCF
