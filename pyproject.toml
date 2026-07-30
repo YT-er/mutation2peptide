@@ -7,6 +7,7 @@ name = "mutation2peptide"
 version = "0.1.0"
 description = "Build personalized mutant proteins and peptides from phased somatic and germline variants."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12"
 dependencies = [
   "biopython>=1.83",

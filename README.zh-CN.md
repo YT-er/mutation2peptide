@@ -220,6 +220,10 @@ tests/fixtures/         最小合成 FASTA、GENCODE GTF 和 annotated VCF
 
 测试中的 BAM/BAI 由合成 read 在临时目录生成。默认测试模拟外部流程边界；检测到 `bcftools`、WhatsHap 或 VEP 时会额外执行版本命令集成测试。
 
+## 许可证
+
+本项目采用 [BSD 3-Clause 许可证](LICENSE)。
+
 ## 官方参考
 
 - [NCBI GRCh38.p14](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000001405.40/)

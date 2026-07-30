@@ -303,6 +303,10 @@ Test BAM/BAI files are generated from synthetic reads in temporary directories.
 The default test suite simulates external workflow boundaries; when `bcftools`,
 WhatsHap, or VEP is detected, additional command/version integration tests run.
 
+## License
+
+This project is licensed under the [BSD 3-Clause License](LICENSE).
+
 ## Official References
 
 - [NCBI GRCh38.p14](https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000001405.40/)
