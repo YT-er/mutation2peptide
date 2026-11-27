@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .models import Rejection, Variant, VariantOrigin
 from .outputs import assert_distinct_outputs, ensure_parent, write_rejections
+from .phase_common import CONTIG_RANK
 from .variants import (
     _compress_vcf,
     _rename_vcf_contigs,
@@ -54,8 +55,8 @@ def _read_variants(path: Path, expected_origin: VariantOrigin) -> list[Variant]:
                 Variant(
                     contig=record.contig,
                     start=record.start,
-                    ref=record.ref,
-                    alt=record.alts[0],
+                    ref=record.ref.upper(),
+                    alt=record.alts[0].upper(),
                     origin=origin,
                     source_id=str(record.info.get("M2P_SOURCE_ID", record.id or ".")),
                     source_sample=str(record.info.get("M2P_SOURCE_SAMPLE", sample)),
@@ -108,7 +109,13 @@ def _write_union(path: Path, reference: Path, sample: str, variants: list[Varian
     header, reference_by_canonical = _union_header(reference, sample)
     with pysam.VariantFile(str(path), "w", header=header) as output:
         for variant in sorted(
-            variants, key=lambda item: (item.contig, item.start, item.ref, item.alt)
+            variants,
+            key=lambda item: (
+                CONTIG_RANK.get(item.contig, len(CONTIG_RANK)),
+                item.start,
+                item.ref,
+                item.alt,
+            ),
         ):
             record = output.new_record(
                 contig=reference_by_canonical[variant.contig],
@@ -148,7 +155,10 @@ def _restore_phase(
                 header.add_line(PHASE_INFO_HEADER)
             with pysam.VariantFile(str(plain), "w", header=header) as target:
                 for record in source:
-                    key = f"{record.contig}:{record.pos}:{record.ref}>{record.alts[0]}"
+                    key = (
+                        f"{record.contig}:{record.pos}:"
+                        f"{record.ref.upper()}>{record.alts[0].upper()}"
+                    )
                     original = variants_by_key[key]
                     copied = record.copy()
                     copied.translate(header)

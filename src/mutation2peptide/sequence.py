@@ -5,22 +5,9 @@ from collections.abc import Iterable
 from Bio.Data import CodonTable
 
 from .models import AppliedSequence, ProjectedVariant, TranslatedSequence
+from .phase_common import matching_ends
 
 _TABLE = CodonTable.unambiguous_dna_by_id[1]
-
-
-def _matching_ends(ref: str, alt: str) -> tuple[int, int]:
-    left = 0
-    while left < min(len(ref), len(alt)) and ref[left] == alt[left]:
-        left += 1
-    right = 0
-    while (
-        right < len(ref) - left
-        and right < len(alt) - left
-        and ref[len(ref) - right - 1] == alt[len(alt) - right - 1]
-    ):
-        right += 1
-    return left, right
 
 
 def apply_variants(reference: str, variants: Iterable[ProjectedVariant]) -> AppliedSequence:
@@ -46,7 +33,7 @@ def apply_variants(reference: str, variants: Iterable[ProjectedVariant]) -> Appl
         base_sources.extend([frozenset()] * len(unchanged))
 
         output_start = len(sequence)
-        left, right = _matching_ends(projected.ref, projected.alt)
+        left, right = matching_ends(projected.ref, projected.alt)
         ref_middle = len(projected.ref) - left - right
         alt_middle = len(projected.alt) - left - right
         source = frozenset({projected.variant.key})
@@ -176,15 +163,38 @@ def somatic_effects(
             and mt_translation.sequence[index] != wt_translation.sequence[wt_index]
         ):
             affected.add(index)
+    wt_first_coord_aa = {
+        coord[0]: aa
+        for coord, aa in zip(
+            wt_translation.aa_coordinate_map, wt_translation.sequence, strict=True
+        )
+    }
+    wt_last_coord_aa = {
+        coord[2]: aa
+        for coord, aa in zip(
+            wt_translation.aa_coordinate_map, wt_translation.sequence, strict=True
+        )
+    }
     for nucleotide, source in mt_applied.deletion_boundaries:
         if source in somatic_keys and nucleotide >= mt_translation.cds_start:
-            boundary = (nucleotide - mt_translation.cds_start + 2) // 3
-            boundaries.add(boundary)
-            affected.update(
-                index
-                for index in (boundary - 1, boundary)
-                if 0 <= index < len(mt_translation.sequence)
-            )
+            offset = nucleotide - mt_translation.cds_start
+            if offset % 3 == 0:
+                boundary = offset // 3
+                if 0 < boundary < len(mt_translation.sequence):
+                    boundaries.add(boundary)
+            else:
+                codon_index = offset // 3
+                if 0 <= codon_index < len(mt_translation.sequence):
+                    coord = mt_translation.aa_coordinate_map[codon_index]
+                    mt_aa = mt_translation.sequence[codon_index]
+                    if wt_first_coord_aa.get(coord[0]) == mt_aa:
+                        if 0 < codon_index + 1 < len(mt_translation.sequence):
+                            boundaries.add(codon_index + 1)
+                    elif wt_last_coord_aa.get(coord[2]) == mt_aa:
+                        if 0 < codon_index < len(mt_translation.sequence):
+                            boundaries.add(codon_index)
+                    else:
+                        affected.add(codon_index)
 
     cumulative_frame = 0
     active_start: int | None = None

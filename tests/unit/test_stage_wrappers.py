@@ -9,7 +9,7 @@ import pysam
 from mutation2peptide import annotation
 from mutation2peptide import variants as variant_module
 from mutation2peptide.models import Rejection, Variant, VariantOrigin
-from mutation2peptide.phasing import _restore_phase, _write_union
+from mutation2peptide.phasing import _read_variants, _restore_phase, _write_union
 from mutation2peptide.variants import _prepare_vcf, _scan_normalized, reference_contig_names
 
 
@@ -254,3 +254,94 @@ def test_vep_wrapper_requests_all_transcripts_without_pick(
     assert "--transcript_version" in captured
     assert "--pick" not in captured
     assert output_vcf.is_file()
+    assert annotation.phased_vcf_header_sha256(output_vcf) == variant_module.sha256_file(input_vcf)
+
+
+def test_normalize_does_not_reject_valid_allele_for_overlapping_no_alt_split(
+    mini_reference: Path, tmp_path: Path, monkeypatch
+) -> None:
+    somatic = tmp_path / "somatic.normalized.vcf"
+    germline = tmp_path / "germline.normalized.vcf"
+    header = pysam.VariantHeader()
+    header.add_meta("fileformat", value="VCFv4.3")
+    header.contigs.add("chr1", length=120)
+    header.info.add("M2P_SOURCE_ID", 1, "String", "Original record ID")
+    header.formats.add("GT", 1, "String", "Genotype")
+    header.add_sample("TUMOR")
+    with pysam.VariantFile(str(somatic), "w", header=header) as output:
+        for alt, source_id, genotype in (
+            ("C", "valid-alt", (0, 1)),
+            ("G", "uncalled-alt", (0, 0)),
+        ):
+            record = output.new_record(
+                contig="chr1", start=9, alleles=("A", alt), filter="PASS"
+            )
+            record.info["M2P_SOURCE_ID"] = source_id
+            record.samples["TUMOR"]["GT"] = genotype
+            output.write(record)
+    _write_normalized(germline, VariantOrigin.GERMLINE, [])
+
+    monkeypatch.setattr(
+        variant_module,
+        "_normalize_one",
+        lambda input_path, origin, reference, work_dir, rejections, verbose: (
+            somatic if origin is VariantOrigin.SOMATIC else germline
+        ),
+    )
+    somatic_output = tmp_path / "somatic.vcf.gz"
+    germline_output = tmp_path / "germline.vcf.gz"
+    rejected_output = tmp_path / "rejected.tsv"
+    variant_module.normalize_pair(
+        tmp_path / "unused-somatic.vcf",
+        tmp_path / "unused-germline.vcf",
+        mini_reference,
+        somatic_output,
+        germline_output,
+        rejected_output,
+    )
+    with rejected_output.open() as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    assert [row["reason"] for row in rows] == ["genotype_no_alt"]
+    with pysam.VariantFile(str(somatic_output)) as vcf:
+        retained = list(vcf)
+        assert len(retained) == 1
+        assert retained[0].alts == ("C",)
+
+
+def test_union_sorts_contigs_biologically_and_normalizes_lowercase_alleles(
+    tmp_path: Path,
+) -> None:
+    reference = tmp_path / "contigs.fa"
+    reference.write_text(">chr2\n" + "A" * 30 + "\n>chr10\n" + "C" * 30 + "\n")
+    pysam.faidx(str(reference))
+    source_vcf = tmp_path / "lowercase.vcf"
+    header = pysam.VariantHeader()
+    header.add_meta("fileformat", value="VCFv4.3")
+    header.contigs.add("chr2", length=30)
+    header.contigs.add("chr10", length=30)
+    for line in variant_module.M2P_INFO_HEADERS:
+        header.add_line(line)
+    header.formats.add("GT", 1, "String", "Genotype")
+    header.add_sample("TUMOR")
+    with pysam.VariantFile(str(source_vcf), "w", header=header) as vcf:
+        for contig, ref, alt in (("chr10", "c", "t"), ("chr2", "a", "g")):
+            record = vcf.new_record(
+                contig=contig, start=4, alleles=(ref, alt), filter="PASS"
+            )
+            record.info["M2P_ORIGIN"] = "somatic"
+            record.samples["TUMOR"]["GT"] = (0, 1)
+            vcf.write(record)
+
+    variants = _read_variants(source_vcf, VariantOrigin.SOMATIC)
+    union = tmp_path / "union.vcf"
+    phased = tmp_path / "phased.vcf.gz"
+    _write_union(union, reference, "TUMOR", variants)
+    with pysam.VariantFile(str(union)) as vcf:
+        records = list(vcf)
+        assert [(rec.contig, rec.ref, rec.alts[0]) for rec in records] == [
+            ("chr2", "A", "G"),
+            ("chr10", "C", "T"),
+        ]
+    _restore_phase(union, phased, "TUMOR", {variant.key: variant for variant in variants})
+    with pysam.VariantFile(str(phased)) as vcf:
+        assert [rec.contig for rec in vcf] == ["chr2", "chr10"]

@@ -14,6 +14,7 @@ from .variants import (
     _rename_vcf_contigs,
     _run_checked,
     reference_contig_names,
+    sha256_file,
 )
 
 
@@ -31,6 +32,20 @@ def _check_vep(cache_dir: Path) -> None:
         raise ValueError(f"VEP cache release 116 was not found below: {cache_dir}")
 
 
+def _add_header_meta(source: Path, target: Path, key: str, value: str) -> None:
+    import pysam
+
+    with pysam.VariantFile(str(source)) as reader:
+        header = reader.header.copy()
+        if not any(record.key == key for record in header.records):
+            header.add_meta(key, value=value)
+        with pysam.VariantFile(str(target), "w", header=header) as writer:
+            for record in reader:
+                copied = record.copy()
+                copied.translate(header)
+                writer.write(copied)
+
+
 def annotate_variants(
     input_vcf: str | Path,
     reference_fasta: str | Path,
@@ -46,11 +61,13 @@ def annotate_variants(
     assert_distinct_outputs((input_vcf, reference_fasta), (output_vcf,))
     output_vcf = ensure_parent(output_vcf)
     _check_vep(cache_dir)
+    input_sha256 = sha256_file(input_vcf)
     with tempfile.TemporaryDirectory(prefix="mutation2peptide-annotate-") as temporary:
         work_dir = Path(temporary)
         reference_named_input = work_dir / "reference-named.vcf"
         reference_named_output = work_dir / "annotated-reference-named.vcf"
         plain = work_dir / "annotated.vcf"
+        stamped = work_dir / "annotated.stamped.vcf"
         reference_by_canonical = reference_contig_names(reference_fasta)
         _rename_vcf_contigs(
             input_vcf,
@@ -99,7 +116,8 @@ def annotate_variants(
             "output.to-canonical",
             verbose,
         )
-        _compress_vcf(plain, output_vcf)
+        _add_header_meta(plain, stamped, "M2P_PHASED_VCF_SHA256", input_sha256)
+        _compress_vcf(stamped, output_vcf)
 
 
 def _csq_fields(vcf) -> list[str]:
@@ -151,8 +169,8 @@ def read_annotated_variants(
             base = Variant(
                 contig=record.contig,
                 start=record.start,
-                ref=record.ref,
-                alt=record.alts[0],
+                ref=record.ref.upper(),
+                alt=record.alts[0].upper(),
                 origin=origin,
                 source_id=str(record.info.get("M2P_SOURCE_ID", record.id or ".")),
                 source_sample=str(record.info.get("M2P_SOURCE_SAMPLE", sample)),
@@ -212,4 +230,15 @@ def vep_header_version(path: str | Path) -> str | None:
             match = re.match(r'^##VEP="?([^"\s]+)', line)
             if match:
                 return match.group(1)
+    return None
+
+
+def phased_vcf_header_sha256(path: str | Path) -> str | None:
+    import pysam
+
+    with pysam.VariantFile(str(path)) as vcf:
+        for line in str(vcf.header).splitlines():
+            match = re.match(r'^##M2P_PHASED_VCF_SHA256="?([0-9a-fA-F]{64})"?$', line.strip())
+            if match:
+                return match.group(1).lower()
     return None

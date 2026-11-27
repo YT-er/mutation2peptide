@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import os
 import platform
@@ -16,8 +15,15 @@ import pysam
 from . import __version__
 from .models import VariantOrigin
 from .outputs import assert_distinct_outputs, temporary_path_for, write_json
+from .phase_common import (
+    PhasedVariant,
+    classify_dna_evidence,
+    expected_concordance,
+    matching_ends,
+    pair_id,
+    vcf_relation,
+)
 from .variants import (
-    SUPPORTED_CONTIGS,
     allele_event_length,
     canonical_contig,
     gt_string,
@@ -25,7 +31,6 @@ from .variants import (
     sha256_file,
 )
 
-CONTIG_RANK = {contig: index for index, contig in enumerate(SUPPORTED_CONTIGS)}
 TILE_SIZE = 65_536
 MAX_CACHED_TILES = 256
 INDEL_FLANK = 10
@@ -74,38 +79,7 @@ class AlleleCall(StrEnum):
     CONFLICT = "CONFLICT"
 
 
-@dataclass(frozen=True)
-class EvidenceVariant:
-    contig: str
-    start: int
-    ref: str
-    alt: str
-    origin: VariantOrigin
-    genotype: tuple[int, ...]
-    phased: bool
-    phase_set: str | None
-    phase_source: str
-
-    @property
-    def end(self) -> int:
-        return self.start + len(self.ref)
-
-    @property
-    def key(self) -> str:
-        return f"{self.contig}:{self.start + 1}:{self.ref}>{self.alt}"
-
-    @property
-    def full_key(self) -> str:
-        return f"{self.origin}:{self.key}"
-
-    @property
-    def is_heterozygous(self) -> bool:
-        return 0 in self.genotype and 1 in self.genotype
-
-    @property
-    def alt_haplotype(self) -> int | None:
-        indices = [index for index, allele in enumerate(self.genotype) if allele == 1]
-        return indices[0] if len(indices) == 1 else None
+EvidenceVariant = PhasedVariant
 
 
 @dataclass(frozen=True)
@@ -123,8 +97,12 @@ class PairEvidence:
 
     @property
     def pair_id(self) -> str:
-        value = f"{self.variant_a.full_key}|{self.variant_b.full_key}"
-        return f"PE_{hashlib.sha256(value.encode()).hexdigest()[:16]}"
+        return pair_id(
+            str(self.variant_a.origin),
+            self.variant_a.key,
+            str(self.variant_b.origin),
+            self.variant_b.key,
+        )
 
     def add(self, category: str) -> None:
         self.counts[category] += 1
@@ -137,13 +115,7 @@ class _ReconstructedSequence:
 
 
 def _variant_sort_key(variant: EvidenceVariant) -> tuple[int, int, str, str, str]:
-    return (
-        CONTIG_RANK[variant.contig],
-        variant.start,
-        variant.ref,
-        variant.alt,
-        str(variant.origin),
-    )
+    return variant.sort_key
 
 
 def _canonical_name_map(names: tuple[str, ...] | list[str], label: str) -> dict[str, str]:
@@ -264,6 +236,24 @@ class _VariantTileCache:
                 if start <= variant.start and variant.end <= end and variant.is_heterozygous:
                     variants[variant.full_key] = variant
         return tuple(sorted(variants.values(), key=_variant_sort_key))
+
+    def has_other_heterozygous(
+        self, contig: str, start: int, end: int, exclude_full_key: str
+    ) -> bool:
+        if end <= start:
+            return False
+        first_tile = start // TILE_SIZE * TILE_SIZE
+        final_tile = (end - 1) // TILE_SIZE * TILE_SIZE
+        for tile_start in range(first_tile, final_tile + TILE_SIZE, TILE_SIZE):
+            for variant in self._tile(contig, tile_start):
+                if (
+                    start <= variant.start
+                    and variant.end <= end
+                    and variant.is_heterozygous
+                    and variant.full_key != exclude_full_key
+                ):
+                    return True
+        return False
 
 
 def _validate_thresholds(
@@ -455,23 +445,26 @@ def _reconstruct_interval(
     query_position = 0
     reference_position = read.reference_start
     observed: list[str] = []
-    observed_qualities: list[int] = []
+    min_bq: int | None = None
     covered_reference = 0
     for operation, length in read.cigartuples:
         if operation in {0, 7, 8}:  # M, =, X
-            for offset in range(length):
-                ref_pos = reference_position + offset
-                if start <= ref_pos < end:
-                    query_pos = query_position + offset
-                    observed.append(sequence[query_pos])
-                    observed_qualities.append(qualities[query_pos])
-                    covered_reference += 1
+            overlap_start = max(start, reference_position)
+            overlap_end = min(end, reference_position + length)
+            if overlap_start < overlap_end:
+                q_start = query_position + (overlap_start - reference_position)
+                q_end = query_position + (overlap_end - reference_position)
+                observed.append(sequence[q_start:q_end])
+                seg_min = min(qualities[q_start:q_end])
+                min_bq = seg_min if min_bq is None else min(min_bq, seg_min)
+                covered_reference += overlap_end - overlap_start
             query_position += length
             reference_position += length
         elif operation == 1:  # insertion after reference_position - 1
-            if start < reference_position <= end:
+            if start < reference_position <= end and length > 0:
                 observed.append(sequence[query_position : query_position + length])
-                observed_qualities.extend(qualities[query_position : query_position + length])
+                seg_min = min(qualities[query_position : query_position + length])
+                min_bq = seg_min if min_bq is None else min(min_bq, seg_min)
             query_position += length
         elif operation == 2:  # deletion
             overlap_start = max(start, reference_position)
@@ -491,29 +484,15 @@ def _reconstruct_interval(
 
     if covered_reference != end - start:
         return None, "incomplete_coverage"
-    if observed_qualities and min(observed_qualities) < min_base_quality:
+    if min_bq is not None and min_bq < min_base_quality:
         return None, "low_base_quality"
     return (
         _ReconstructedSequence(
             sequence="".join(observed).upper(),
-            min_base_quality=min(observed_qualities) if observed_qualities else None,
+            min_base_quality=min_bq,
         ),
         "",
     )
-
-
-def _matching_ends(ref: str, alt: str) -> tuple[int, int]:
-    left = 0
-    while left < min(len(ref), len(alt)) and ref[left] == alt[left]:
-        left += 1
-    right = 0
-    while (
-        right < len(ref) - left
-        and right < len(alt) - left
-        and ref[len(ref) - right - 1] == alt[len(alt) - right - 1]
-    ):
-        right += 1
-    return left, right
 
 
 def _read_indel_events(
@@ -557,8 +536,9 @@ def _shifted_indel_call(
     alternate_haplotype: str,
     window_start: int,
     window_end: int,
+    min_base_quality: int,
 ) -> AlleleCall | None:
-    left, right = _matching_ends(variant.ref, variant.alt)
+    left, right = matching_ends(variant.ref, variant.alt)
     ref_end = len(variant.ref) - right if right else len(variant.ref)
     alt_end = len(variant.alt) - right if right else len(variant.alt)
     ref_event = variant.ref[left:ref_end]
@@ -594,7 +574,22 @@ def _shifted_indel_call(
             )
             anchored = window_start < event_start < window_end
         if event_haplotype == alternate_haplotype:
-            return AlleleCall.ALT if anchored else AlleleCall.NO_CALL
+            if not anchored:
+                return AlleleCall.NO_CALL
+            event_span_start = event_start - 1 if kind == "insertion" else event_start
+            span_start = min(variant.start, event_span_start)
+            span_end = max(variant.end, event_end)
+            span_reconstructed, _ = _reconstruct_interval(
+                read, span_start, span_end, min_base_quality
+            )
+            expected_span_alt = (
+                reference_haplotype[span_start - window_start : variant.start - window_start]
+                + variant.alt
+                + reference_haplotype[variant.end - window_start : span_end - window_start]
+            )
+            if span_reconstructed is None or span_reconstructed.sequence != expected_span_alt:
+                continue
+            return AlleleCall.ALT
     return None
 
 
@@ -656,6 +651,7 @@ def _call_allele(
             alternate_haplotype,
             window_start,
             window_end,
+            min_base_quality,
         )
         if shifted_call is AlleleCall.NO_CALL:
             return AlleleObservation(AlleleCall.NO_CALL, "missing_flank_anchor")
@@ -708,20 +704,6 @@ def _pair_category(call_a: AlleleCall, call_b: AlleleCall) -> str:
     return f"{call_a.lower()}_{call_b.lower()}"
 
 
-def _vcf_relation(variant_a: EvidenceVariant, variant_b: EvidenceVariant) -> str:
-    if (
-        not variant_a.phased
-        or not variant_b.phased
-        or variant_a.phase_set is None
-        or variant_b.phase_set is None
-        or variant_a.phase_set != variant_b.phase_set
-        or variant_a.alt_haplotype is None
-        or variant_b.alt_haplotype is None
-    ):
-        return "unknown"
-    return "cis" if variant_a.alt_haplotype == variant_b.alt_haplotype else "trans"
-
-
 def _pair_result(
     pair: PairEvidence,
     min_informative_fragments: int,
@@ -730,23 +712,14 @@ def _pair_result(
     counts = pair.counts
     cis_support = counts["alt_alt"]
     trans_support = counts["ref_alt"] + counts["alt_ref"]
-    informative = cis_support + trans_support
-    dominant = max(cis_support, trans_support) / informative if informative else None
-    if informative < min_informative_fragments:
-        evidence_relation = "insufficient"
-    elif (
-        dominant is None
-        or cis_support == trans_support
-        or dominant < min_dominant_fraction
-    ):
-        evidence_relation = "conflicting"
-    else:
-        evidence_relation = "cis" if cis_support > trans_support else "trans"
-    vcf_relation = _vcf_relation(pair.variant_a, pair.variant_b)
-    if evidence_relation in {"cis", "trans"} and vcf_relation in {"cis", "trans"}:
-        concordance = "concordant" if evidence_relation == vcf_relation else "discordant"
-    else:
-        concordance = "not_assessable"
+    informative, dominant, evidence_relation = classify_dna_evidence(
+        cis_support,
+        trans_support,
+        min_informative_fragments,
+        min_dominant_fraction,
+    )
+    vcf_rel = vcf_relation(pair.variant_a, pair.variant_b)
+    concordance = expected_concordance(vcf_rel, evidence_relation)
     callable_fragments = sum(
         counts[category] for category in ("ref_ref", "ref_alt", "alt_ref", "alt_alt")
     )
@@ -778,7 +751,7 @@ def _pair_result(
         "informative_fragments": informative,
         "dominant_fraction": "" if dominant is None else f"{dominant:.6f}",
         "evidence_relation": evidence_relation,
-        "vcf_relation": vcf_relation,
+        "vcf_relation": vcf_rel,
         "concordance": concordance,
     }
 
@@ -1040,28 +1013,56 @@ def generate_phase_evidence(
                             processed.add(processing_key)
                             segments = [read]
                             if _can_merge_mate(read):
-                                try:
-                                    mate = alignment_file.mate(read)
-                                except (OSError, ValueError):
-                                    filter_counts["mate_not_found"] += 1
-                                else:
-                                    mates_retrieved += 1
-                                    mate_reason = _read_filter_reason(
-                                        mate,
-                                        min_mapq,
-                                        include_duplicates,
-                                        read_group_samples,
-                                        sample,
+                                read_has_multiple = (
+                                    read.reference_start is not None
+                                    and read.reference_end is not None
+                                    and len(
+                                        variant_cache.variants_for_interval(
+                                            anchor.contig,
+                                            read.reference_start,
+                                            read.reference_end,
+                                        )
                                     )
-                                    if mate_reason:
-                                        filter_counts[f"mate_{mate_reason}"] += 1
-                                    elif (
-                                        _read_group(mate) == read_group
-                                        and mate.reference_id == read.reference_id
-                                    ):
-                                        segments.append(mate)
+                                    >= 2
+                                )
+                                mate_start = read.next_reference_start
+                                mate_window_end = mate_start + max(
+                                    (read.query_length or 250) * 4, 2000
+                                )
+                                mate_has_other = (
+                                    mate_start >= 0
+                                    and variant_cache.has_other_heterozygous(
+                                        anchor.contig,
+                                        mate_start,
+                                        mate_window_end,
+                                        anchor.full_key,
+                                    )
+                                )
+                                if not (read_has_multiple or mate_has_other):
+                                    filter_counts["mate_skipped_no_second_variant"] += 1
+                                else:
+                                    try:
+                                        mate = alignment_file.mate(read)
+                                    except (OSError, ValueError):
+                                        filter_counts["mate_not_found"] += 1
                                     else:
-                                        filter_counts["mate_identity_mismatch"] += 1
+                                        mates_retrieved += 1
+                                        mate_reason = _read_filter_reason(
+                                            mate,
+                                            min_mapq,
+                                            include_duplicates,
+                                            read_group_samples,
+                                            sample,
+                                        )
+                                        if mate_reason:
+                                            filter_counts[f"mate_{mate_reason}"] += 1
+                                        elif (
+                                            _read_group(mate) == read_group
+                                            and mate.reference_id == read.reference_id
+                                        ):
+                                            segments.append(mate)
+                                        else:
+                                            filter_counts["mate_identity_mismatch"] += 1
                             segments.sort(
                                 key=lambda item: (
                                     item.reference_start,

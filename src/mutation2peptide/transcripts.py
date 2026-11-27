@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import gzip
 import re
-from dataclasses import dataclass
+from bisect import bisect_right
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from Bio.Seq import reverse_complement
 
 from .models import Interval, ProjectedVariant, Transcript, Variant
-from .variants import canonical_contig, interval_contains
+from .variants import canonical_contig
 
 _ATTRIBUTE_RE = re.compile(r'(\S+)\s+"([^"]*)";')
 
@@ -20,6 +21,14 @@ class TranscriptSequence:
     genomic_positions: tuple[int, ...]
     cds_start: int
     cds_end: int
+    position_to_cdna: dict[int, int] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "position_to_cdna",
+            {position: index for index, position in enumerate(self.genomic_positions)},
+        )
 
 
 class ProjectionError(ValueError):
@@ -121,7 +130,7 @@ def load_transcripts(
     }
 
 
-def _fasta_contig_map(fasta) -> dict[str, str]:
+def fasta_contig_map(fasta) -> dict[str, str]:
     result: dict[str, str] = {}
     for name in fasta.references:
         canonical = canonical_contig(name)
@@ -132,18 +141,30 @@ def _fasta_contig_map(fasta) -> dict[str, str]:
     return result
 
 
-def assemble_transcript(transcript: Transcript, fasta) -> TranscriptSequence:
+_fasta_contig_map = fasta_contig_map
+
+
+def assemble_transcript(
+    transcript: Transcript,
+    fasta,
+    contig_map: dict[str, str] | None = None,
+) -> TranscriptSequence:
     if not transcript.complete_cds:
         raise ValueError(f"incomplete CDS: {transcript.transcript_id}")
     if not transcript.exons:
         raise ValueError(f"transcript has no exons: {transcript.transcript_id}")
-    contig_map = _fasta_contig_map(fasta)
+    if contig_map is None:
+        contig_map = fasta_contig_map(fasta)
     if transcript.contig not in contig_map:
         raise ValueError(f"FASTA is missing {transcript.contig}")
     fasta_contig = contig_map[transcript.contig]
     ordered_exons = sorted(transcript.exons, reverse=transcript.strand == "-")
+    sorted_cds = sorted(transcript.cds)
+    cds_ends = [item.end for item in sorted_cds]
     sequence_parts: list[str] = []
     positions: list[int] = []
+    cdna_cds_ranges: list[tuple[int, int]] = []
+    base_offset = 0
     for exon in ordered_exons:
         exon_sequence = fasta.fetch(fasta_contig, exon.start, exon.end).upper()
         if transcript.strand == "+":
@@ -154,16 +175,31 @@ def assemble_transcript(transcript: Transcript, fasta) -> TranscriptSequence:
             positions.extend(range(exon.end - 1, exon.start - 1, -1))
         else:
             raise ValueError(f"invalid strand for {transcript.transcript_id}: {transcript.strand}")
+        cds_index = bisect_right(cds_ends, exon.start)
+        while cds_index < len(sorted_cds) and sorted_cds[cds_index].start < exon.end:
+            cds_interval = sorted_cds[cds_index]
+            lo = max(exon.start, cds_interval.start)
+            hi = min(exon.end, cds_interval.end)
+            if lo < hi:
+                if transcript.strand == "+":
+                    cdna_cds_ranges.append(
+                        (base_offset + (lo - exon.start), base_offset + (hi - exon.start))
+                    )
+                else:
+                    cdna_cds_ranges.append(
+                        (base_offset + (exon.end - hi), base_offset + (exon.end - lo))
+                    )
+            cds_index += 1
+        base_offset += exon.end - exon.start
 
-    coding_indices = [
-        index
-        for index, position in enumerate(positions)
-        if interval_contains(transcript.cds, position, position + 1)
-    ]
-    if not coding_indices:
+    if not cdna_cds_ranges:
         raise ValueError(f"CDS is outside exons: {transcript.transcript_id}")
-    if coding_indices != list(range(min(coding_indices), max(coding_indices) + 1)):
-        raise ValueError(f"CDS is not contiguous in cDNA: {transcript.transcript_id}")
+    cdna_cds_ranges.sort()
+    cds_start, cds_end = cdna_cds_ranges[0]
+    for range_start, range_end in cdna_cds_ranges[1:]:
+        if range_start > cds_end:
+            raise ValueError(f"CDS is not contiguous in cDNA: {transcript.transcript_id}")
+        cds_end = max(cds_end, range_end)
     first_cds = min(transcript.cds) if transcript.strand == "+" else max(transcript.cds)
     if transcript.cds_phases.get(first_cds, 0) != 0:
         raise ValueError(f"CDS does not start in phase 0: {transcript.transcript_id}")
@@ -171,8 +207,8 @@ def assemble_transcript(transcript: Transcript, fasta) -> TranscriptSequence:
         transcript=transcript,
         sequence="".join(sequence_parts),
         genomic_positions=tuple(positions),
-        cds_start=min(coding_indices),
-        cds_end=max(coding_indices) + 1,
+        cds_start=cds_start,
+        cds_end=cds_end,
     )
 
 
@@ -197,11 +233,11 @@ def project_variant(variant: Variant, transcript: TranscriptSequence) -> Project
         if len(variant.ref) == 1 and not (exon.start < event_point < exon.end):
             raise ProjectionError("insertion crosses an exon boundary")
 
-    position_to_cdna = {
-        position: index for index, position in enumerate(transcript.genomic_positions)
-    }
     try:
-        indices = [position_to_cdna[position] for position in range(variant.start, variant.end)]
+        indices = [
+            transcript.position_to_cdna[position]
+            for position in range(variant.start, variant.end)
+        ]
     except KeyError as exc:
         raise ProjectionError("variant crosses an exon boundary") from exc
     start = min(indices)

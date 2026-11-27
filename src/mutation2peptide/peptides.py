@@ -30,7 +30,13 @@ from .sequence import (
     somatic_effects,
     translate_applied,
 )
-from .transcripts import ProjectionError, assemble_transcript, load_transcripts, project_variant
+from .transcripts import (
+    ProjectionError,
+    assemble_transcript,
+    fasta_contig_map,
+    load_transcripts,
+    project_variant,
+)
 from .variants import sha256_file, variant_sort_key
 
 CODING_CONSEQUENCES = {
@@ -238,6 +244,7 @@ def build_candidates(
     candidates: list[ProteinCandidate] = []
     rejections: list[Rejection] = []
     with pysam.FastaFile(str(reference_fasta)) as fasta:
+        contig_map = fasta_contig_map(fasta)
         ordered_annotations = sorted(by_transcript.items(), key=lambda item: item[0])
         resolved: list[tuple[Transcript, list[Variant]]] = []
         for annotated_id, variants in ordered_annotations:
@@ -294,7 +301,9 @@ def build_candidates(
                 )
                 continue
             try:
-                transcript_sequence = assemble_transcript(transcript, fasta)
+                transcript_sequence = assemble_transcript(
+                    transcript, fasta, contig_map=contig_map
+                )
             except ValueError as exc:
                 rejections.extend(
                     Rejection(

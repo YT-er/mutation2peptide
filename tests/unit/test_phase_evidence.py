@@ -176,6 +176,11 @@ def test_insertion_deletion_delins_and_shifted_repeat(tmp_path: Path) -> None:
         assert shifted_call.call is AlleleCall.ALT
         assert shifted_call.reason == "equivalent_shifted_indel"
 
+        anchor_mismatched_read = _read("AG" + "A" * 9, [(0, 4), (2, 1), (0, 7)])
+        mismatched_call = _call_allele(anchor_mismatched_read, shifted, cache, 20)
+        assert mismatched_call.call is AlleleCall.OTHER
+        assert mismatched_call.reason == "non_ref_non_alt_haplotype"
+
 
 def test_neighboring_mnv_does_not_impersonate_target_deletion(tmp_path: Path) -> None:
     reference = "AACACCAA"

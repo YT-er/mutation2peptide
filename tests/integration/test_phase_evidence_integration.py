@@ -259,6 +259,47 @@ def test_phase_evidence_bridges_proper_mates(
     assert all(len(fragment["segments"]) == 2 for fragment in fragments)
 
 
+def test_phase_evidence_skips_mate_lookup_without_second_variant(
+    mini_reference: Path, tmp_path: Path
+) -> None:
+    reference = _reference_sequence(mini_reference)
+    phased_vcf = _write_phased_vcf(
+        tmp_path / "isolated.phased.vcf.gz",
+        [(4, reference[4], "A", VariantOrigin.SOMATIC, (0, 1))],
+    )
+    bam_path = tmp_path / "isolated.bam"
+    header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": "chr1", "LN": len(reference)}],
+        "RG": [{"ID": "rg1", "SM": "TUMOR"}],
+    }
+    read_pairs = []
+    for index in range(3):
+        left_sequence = list(reference[:20])
+        left_sequence[4] = "A"
+        right_sequence = list(reference[50:70])
+        left = _new_read(f"pair-{index}", "".join(left_sequence), 0, flag=99)
+        right = _new_read(f"pair-{index}", "".join(right_sequence), 50, flag=147)
+        left.next_reference_id = right.next_reference_id = 0
+        left.next_reference_start = 50
+        right.next_reference_start = 0
+        left.template_length = 70
+        right.template_length = -70
+        read_pairs.append((left, right))
+    with pysam.AlignmentFile(str(bam_path), "wb", header=header) as bam:
+        for left, _ in read_pairs:
+            bam.write(left)
+        for _, right in read_pairs:
+            bam.write(right)
+    pysam.index(str(bam_path))
+
+    output = tmp_path / "isolated-evidence"
+    run = generate_phase_evidence(phased_vcf, bam_path, mini_reference, output)
+    assert run["statistics"]["pairs"] == 0
+    assert run["statistics"]["mates_retrieved"] == 0
+    assert run["statistics"]["alignment_filters"]["mate_skipped_no_second_variant"] == 3
+
+
 def test_phase_evidence_no_pair_is_success(mini_reference: Path, tmp_path: Path) -> None:
     reference = _reference_sequence(mini_reference)
     phased_vcf = _write_phased_vcf(

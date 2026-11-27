@@ -4,7 +4,16 @@ from Bio.Seq import reverse_complement
 from hypothesis import given
 from hypothesis import strategies as st
 
-from mutation2peptide.models import ProjectedVariant, Variant, VariantOrigin
+from mutation2peptide.models import (
+    Interval,
+    PhaseStatus,
+    ProjectedVariant,
+    ProteinCandidate,
+    Transcript,
+    Variant,
+    VariantOrigin,
+)
+from mutation2peptide.peptides import generate_peptides
 from mutation2peptide.sequence import (
     apply_variants,
     map_mt_to_wt,
@@ -136,3 +145,79 @@ def test_mnv_delins_and_deletion_junction() -> None:
     assert applied.sequence == "ATGCGCCCCGTAA"
     assert applied.deletion_boundaries
     assert any(mnv.variant.key in sources for sources in applied.base_sources)
+
+
+def test_clean_inframe_deletion_emits_only_junction_spanning_peptides() -> None:
+    reference = "ATGAAACCCTTTGGGTAA"  # MKPFG
+    deletion = projected(5, "ACCC", "A")  # deletes P -> MKFG
+    wt = translate_applied(apply_variants(reference, []), 0)
+    mt_applied = apply_variants(reference, [deletion])
+    mt = translate_applied(mt_applied, 0)
+    mt_to_wt = map_mt_to_wt(mt, wt)
+    affected, boundaries = somatic_effects(
+        mt_applied, mt, wt, mt_to_wt, {deletion.variant.key}
+    )
+    assert mt.sequence == "MKFG"
+    assert affected == set()
+    assert boundaries == {2}
+    transcript = Transcript(
+        transcript_id="ENST1.1",
+        gene_id="ENSG1.1",
+        gene_name="GENE",
+        contig="chr1",
+        strand="+",
+        interval=Interval(0, len(reference)),
+        biotype="protein_coding",
+    )
+    candidate = ProteinCandidate(
+        candidate_id="cand1",
+        transcript=transcript,
+        haplotype="hap1",
+        phase_status=PhaseStatus.COMPLETE,
+        phase_set=None,
+        somatic_variants=[deletion.variant],
+        germline_variants=[],
+        wt_protein=wt.sequence,
+        mt_protein=mt.sequence,
+        affected_positions=affected,
+        affected_boundaries=boundaries,
+        mt_to_wt=mt_to_wt,
+    )
+    peptides = generate_peptides([candidate], (2, 3))
+    assert [record.mt_peptide for record in peptides] == ["KF", "MKF", "KFG"]
+
+
+def test_chimeric_inframe_deletion_distinguishes_synonymous_junction_from_novel_aa() -> None:
+    # Codon-synonymous chimeric junction: ATG AAA AAG CCT TAA (M K K P) -> M K P
+    syn_reference = "ATGAAAAAGCCTTAA"
+    syn_deletion = projected(3, "AAAA", "A")
+    syn_wt = translate_applied(apply_variants(syn_reference, []), 0)
+    syn_mt_applied = apply_variants(syn_reference, [syn_deletion])
+    syn_mt = translate_applied(syn_mt_applied, 0)
+    syn_affected, syn_boundaries = somatic_effects(
+        syn_mt_applied,
+        syn_mt,
+        syn_wt,
+        map_mt_to_wt(syn_mt, syn_wt),
+        {syn_deletion.variant.key},
+    )
+    assert syn_mt.sequence == "MKP"
+    assert syn_affected == set()
+    assert syn_boundaries == {2}
+
+    # Novel chimeric amino acid: ATG AAA CCC TAA (M K P) -> M T P
+    novel_reference = "ATGAAACCCTAA"
+    novel_deletion = projected(3, "AAAC", "A")
+    novel_wt = translate_applied(apply_variants(novel_reference, []), 0)
+    novel_mt_applied = apply_variants(novel_reference, [novel_deletion])
+    novel_mt = translate_applied(novel_mt_applied, 0)
+    novel_affected, novel_boundaries = somatic_effects(
+        novel_mt_applied,
+        novel_mt,
+        novel_wt,
+        map_mt_to_wt(novel_mt, novel_wt),
+        {novel_deletion.variant.key},
+    )
+    assert novel_mt.sequence == "MT"
+    assert novel_affected == {1}
+    assert novel_boundaries == set()

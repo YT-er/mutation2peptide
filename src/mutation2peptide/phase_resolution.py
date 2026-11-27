@@ -4,17 +4,21 @@ import csv
 import hashlib
 import os
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
 
 import pysam
 
 from .models import VariantOrigin
 from .outputs import assert_distinct_outputs, temporary_path_for
+from .phase_common import (
+    PhasedVariant,
+    classify_dna_evidence,
+    expected_concordance,
+    pair_id,
+    vcf_relation,
+)
 from .phase_evidence import PAIR_FIELDS
-from .variants import SUPPORTED_CONTIGS, canonical_contig, gt_string, sha256_file
-
-CONTIG_RANK = {contig: index for index, contig in enumerate(SUPPORTED_CONTIGS)}
+from .variants import canonical_contig, gt_string, sha256_file
 
 DECISION_FIELDS = (
     "decision_id",
@@ -35,46 +39,6 @@ DECISION_FIELDS = (
 
 _VCF_RELATIONS = {"cis", "trans", "unknown"}
 _DNA_RELATIONS = {"cis", "trans", "insufficient", "conflicting"}
-
-
-@dataclass(frozen=True)
-class _VcfVariant:
-    contig: str
-    start: int
-    ref: str
-    alt: str
-    origin: VariantOrigin
-    genotype: tuple[int, ...]
-    phased: bool
-    phase_set: str | None
-    phase_source: str
-
-    @property
-    def key(self) -> str:
-        return f"{self.contig}:{self.start + 1}:{self.ref}>{self.alt}"
-
-    @property
-    def full_key(self) -> str:
-        return f"{self.origin}:{self.key}"
-
-    @property
-    def is_heterozygous(self) -> bool:
-        return 0 in self.genotype and 1 in self.genotype
-
-    @property
-    def alt_haplotype(self) -> int | None:
-        indices = [index for index, allele in enumerate(self.genotype) if allele == 1]
-        return indices[0] if len(indices) == 1 else None
-
-    @property
-    def sort_key(self) -> tuple[int, int, str, str, str]:
-        return (
-            CONTIG_RANK[self.contig],
-            self.start,
-            self.ref,
-            self.alt,
-            str(self.origin),
-        )
 
 
 def decide_phase(
@@ -116,11 +80,11 @@ def decide_phase(
     return "UNKNOWN", "NONE", "no_resolved_phase"
 
 
-def _load_vcf_variants(path: Path) -> tuple[str, dict[str, _VcfVariant]]:
+def _load_vcf_variants(path: Path) -> tuple[str, dict[str, PhasedVariant]]:
     if not path.is_file():
         raise ValueError(f"phased VCF is not a file: {path}")
 
-    variants: dict[str, _VcfVariant] = {}
+    variants: dict[str, PhasedVariant] = {}
     with pysam.VariantFile(str(path)) as vcf:
         samples = list(vcf.header.samples)
         if len(samples) != 1:
@@ -164,7 +128,7 @@ def _load_vcf_variants(path: Path) -> tuple[str, dict[str, _VcfVariant]]:
                     f"{path}: non-biallelic GT at {record.contig}:{record.pos}"
                 )
             phase_set = call.get("PS")
-            variant = _VcfVariant(
+            variant = PhasedVariant(
                 contig=contig,
                 start=record.start,
                 ref=record.ref.upper(),
@@ -198,39 +162,9 @@ def _canonical_evidence_key(value: str, line_number: int, field: str) -> str:
     return f"{canonical}:{position}:{ref.upper()}>{alt.upper()}"
 
 
-def _pair_id(
-    origin_a: str,
-    variant_a: str,
-    origin_b: str,
-    variant_b: str,
-) -> str:
-    value = f"{origin_a}:{variant_a}|{origin_b}:{variant_b}"
-    return f"PE_{hashlib.sha256(value.encode()).hexdigest()[:16]}"
-
-
-def _decision_id(sample: str, phased_vcf_sha256: str, pair_id: str) -> str:
-    value = f"resolve-phase:v1|{sample}|{phased_vcf_sha256}|{pair_id}"
+def _decision_id(sample: str, phased_vcf_sha256: str, pair_identifier: str) -> str:
+    value = f"resolve-phase:v1|{sample}|{phased_vcf_sha256}|{pair_identifier}"
     return f"PD_{hashlib.sha256(value.encode()).hexdigest()[:16]}"
-
-
-def _vcf_relation(variant_a: _VcfVariant, variant_b: _VcfVariant) -> str:
-    if (
-        not variant_a.phased
-        or not variant_b.phased
-        or variant_a.phase_set is None
-        or variant_b.phase_set is None
-        or variant_a.phase_set != variant_b.phase_set
-        or variant_a.alt_haplotype is None
-        or variant_b.alt_haplotype is None
-    ):
-        return "unknown"
-    return "cis" if variant_a.alt_haplotype == variant_b.alt_haplotype else "trans"
-
-
-def _expected_concordance(vcf_relation: str, dna_relation: str) -> str:
-    if vcf_relation in {"cis", "trans"} and dna_relation in {"cis", "trans"}:
-        return "concordant" if vcf_relation == dna_relation else "discordant"
-    return "not_assessable"
 
 
 def _require_equal(
@@ -318,26 +252,6 @@ def _validate_dna_summary(
             f"phase evidence line {line_number}: informative_fragments is inconsistent"
         )
 
-    dominant: float | None = None
-    if expected_informative:
-        dominant = max(counts["cis_support"], counts["trans_support"]) / expected_informative
-        try:
-            observed_dominant = float(row["dominant_fraction"])
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"phase evidence line {line_number}: invalid dominant_fraction: "
-                f"{row['dominant_fraction']!r}"
-            ) from exc
-        if abs(observed_dominant - dominant) > 0.0000005:
-            raise ValueError(
-                f"phase evidence line {line_number}: dominant_fraction is inconsistent"
-            )
-    elif row["dominant_fraction"] != "":
-        raise ValueError(
-            f"phase evidence line {line_number}: dominant_fraction must be empty "
-            "without informative fragments"
-        )
-
     try:
         min_informative = int(row["min_informative_fragments"])
     except (TypeError, ValueError) as exc:
@@ -359,17 +273,28 @@ def _validate_dna_summary(
             f"phase evidence line {line_number}: min_dominant_fraction is out of range"
         )
 
-    if expected_informative < min_informative:
-        expected_relation = "insufficient"
-    elif (
-        dominant is None
-        or counts["cis_support"] == counts["trans_support"]
-        or dominant < min_dominant
-    ):
-        expected_relation = "conflicting"
-    else:
-        expected_relation = (
-            "cis" if counts["cis_support"] > counts["trans_support"] else "trans"
+    _, dominant, expected_relation = classify_dna_evidence(
+        counts["cis_support"],
+        counts["trans_support"],
+        min_informative,
+        min_dominant,
+    )
+    if dominant is not None:
+        try:
+            observed_dominant = float(row["dominant_fraction"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"phase evidence line {line_number}: invalid dominant_fraction: "
+                f"{row['dominant_fraction']!r}"
+            ) from exc
+        if abs(observed_dominant - dominant) > 0.0000005:
+            raise ValueError(
+                f"phase evidence line {line_number}: dominant_fraction is inconsistent"
+            )
+    elif row["dominant_fraction"] != "":
+        raise ValueError(
+            f"phase evidence line {line_number}: dominant_fraction must be empty "
+            "without informative fragments"
         )
     if row["evidence_relation"] != expected_relation:
         raise ValueError(
@@ -383,7 +308,7 @@ def _validate_dna_summary(
 def _resolve_row(
     row: dict[str, str],
     line_number: int,
-    variants: dict[str, _VcfVariant],
+    variants: dict[str, PhasedVariant],
     sample: str,
     phased_vcf_sha256: str,
 ) -> tuple[
@@ -457,23 +382,23 @@ def _resolve_row(
     _require_equal(row, "ps_b", variant_b.phase_set or "", line_number)
     _require_equal(row, "phase_source_b", variant_b.phase_source, line_number)
 
-    expected_pair_id = _pair_id(origin_a, variant_a_key, origin_b, variant_b_key)
+    expected_pair_id = pair_id(origin_a, variant_a_key, origin_b, variant_b_key)
     if row["pair_id"] != expected_pair_id:
         raise ValueError(
             f"phase evidence line {line_number}: pair_id does not match variant pair"
         )
-    vcf_relation = _vcf_relation(variant_a, variant_b)
-    _require_equal(row, "vcf_relation", vcf_relation, line_number)
+    vcf_rel = vcf_relation(variant_a, variant_b)
+    _require_equal(row, "vcf_relation", vcf_rel, line_number)
     thresholds = _validate_dna_summary(row, line_number)
     dna_relation = row["evidence_relation"]
     _require_equal(
         row,
         "concordance",
-        _expected_concordance(vcf_relation, dna_relation),
+        expected_concordance(vcf_rel, dna_relation),
         line_number,
     )
 
-    decision, evidence_source, reason = decide_phase(vcf_relation, dna_relation)
+    decision, evidence_source, reason = decide_phase(vcf_rel, dna_relation)
     output_row = {
         "decision_id": _decision_id(sample, phased_vcf_sha256, expected_pair_id),
         "pair_id": expected_pair_id,
@@ -487,7 +412,7 @@ def _resolve_row(
         "decision": decision,
         "evidence_source": evidence_source,
         "reason": reason,
-        "vcf_relation": vcf_relation,
+        "vcf_relation": vcf_rel,
         "dna_relation": dna_relation,
     }
     sort_key = (*variant_a.sort_key, *variant_b.sort_key, expected_pair_id)

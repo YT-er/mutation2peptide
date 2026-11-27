@@ -12,6 +12,7 @@ from .models import Interval, Rejection, Variant, VariantOrigin
 from .outputs import assert_distinct_outputs, ensure_parent, write_rejections
 
 SUPPORTED_CONTIGS = tuple([f"chr{i}" for i in range(1, 23)] + ["chrX", "chrY"])
+_CONTIG_RANK = {contig: index for index, contig in enumerate(SUPPORTED_CONTIGS)}
 _SYMBOLIC_RE = re.compile(r"^<.*>$|[\[\]]|^\*$")
 
 
@@ -54,8 +55,14 @@ def stable_phase_set(origin: str, phase_set: str) -> int:
     return int(digest[:7], 16)
 
 
-def variant_sort_key(variant: Variant) -> tuple[str, int, str, str, str]:
-    return (variant.contig, variant.start, variant.ref, variant.alt, str(variant.origin))
+def variant_sort_key(variant: Variant) -> tuple[int, int, str, str, str]:
+    return (
+        _CONTIG_RANK.get(variant.contig, len(_CONTIG_RANK)),
+        variant.start,
+        variant.ref,
+        variant.alt,
+        str(variant.origin),
+    )
 
 
 def find_overlapping_variants(variants: Iterable[Variant]) -> set[str]:
@@ -301,7 +308,9 @@ def _scan_normalized(path: Path, origin: VariantOrigin, rejections: list[Rejecti
                     Rejection("normalize", str(origin), label, "not_biallelic_after_normalization")
                 )
                 continue
-            key = f"{record.contig}:{record.pos}:{record.ref}>{record.alts[0]}"
+            ref = record.ref.upper()
+            alt = record.alts[0].upper()
+            key = f"{record.contig}:{record.pos}:{ref}>{alt}"
             genotype = tuple(record.samples[sample].get("GT") or ())
             if not genotype or any(allele not in {0, 1} for allele in genotype):
                 invalid_keys.add(key)
@@ -311,7 +320,7 @@ def _scan_normalized(path: Path, origin: VariantOrigin, rejections: list[Rejecti
                 invalid_keys.add(key)
                 rejections.append(Rejection("normalize", str(origin), key, "genotype_no_alt"))
                 continue
-            if allele_event_length(record.ref, record.alts[0]) >= 50:
+            if allele_event_length(ref, alt) >= 50:
                 invalid_keys.add(key)
                 rejections.append(
                     Rejection("normalize", str(origin), key, "unsupported_size", ">=50 bp")
@@ -323,7 +332,10 @@ def _scan_normalized(path: Path, origin: VariantOrigin, rejections: list[Rejecti
     return valid_keys - invalid_keys, duplicate_ids
 
 
-def _overlapping_normalized_keys(paths: Iterable[Path]) -> set[str]:
+def _overlapping_normalized_keys(
+    paths: Iterable[Path],
+    allowed_keys: set[str] | None = None,
+) -> set[str]:
     import pysam
 
     records: dict[str, tuple[str, Interval]] = {}
@@ -332,7 +344,11 @@ def _overlapping_normalized_keys(paths: Iterable[Path]) -> set[str]:
             for record in vcf:
                 if not record.alts or len(record.alts) != 1:
                     continue
-                key = f"{record.contig}:{record.pos}:{record.ref}>{record.alts[0]}"
+                ref = record.ref.upper()
+                alt = record.alts[0].upper()
+                key = f"{record.contig}:{record.pos}:{ref}>{alt}"
+                if allowed_keys is not None and key not in allowed_keys:
+                    continue
                 records.setdefault(key, (record.contig, Interval(record.start, record.stop)))
     rejected: set[str] = set()
     ordered = sorted(records.items(), key=lambda item: (item[1][0], item[1][1], item[0]))
@@ -378,10 +394,14 @@ def _write_selected_normalized(
                 for record in input_vcf:
                     if not record.alts or len(record.alts) != 1:
                         continue
-                    key = f"{record.contig}:{record.pos}:{record.ref}>{record.alts[0]}"
+                    ref = record.ref.upper()
+                    alt = record.alts[0].upper()
+                    key = f"{record.contig}:{record.pos}:{ref}>{alt}"
                     if key not in allowed_keys or key in written:
                         continue
                     copied = record.copy()
+                    if copied.ref != ref or copied.alts[0] != alt:
+                        copied.alleles = (ref, alt)
                     copied.info["M2P_SOURCE_ID"] = "|".join(sorted(set(duplicate_ids[key])))
                     output_vcf.write(copied)
                     written.add(key)
@@ -436,8 +456,10 @@ def normalize_pair(
                 rejections.append(
                     Rejection("normalize", str(origin), key, "classification_conflict")
                 )
-        overlapping = _overlapping_normalized_keys((somatic_normalized, germline_normalized))
-        overlapping -= conflicts
+        overlapping = _overlapping_normalized_keys(
+            (somatic_normalized, germline_normalized),
+            allowed_keys=(somatic_keys | germline_keys) - conflicts,
+        )
         for key in sorted(overlapping):
             if key in somatic_keys:
                 rejections.append(Rejection("normalize", "somatic", key, "overlapping_record"))
