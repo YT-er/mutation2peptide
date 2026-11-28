@@ -96,6 +96,46 @@ def vcf_relation(variant_a: PhasedVariant, variant_b: PhasedVariant) -> str:
     return "cis" if variant_a.alt_haplotype == variant_b.alt_haplotype else "trans"
 
 
+def pair_pattern_direction(
+    origin_a: VariantOrigin | str,
+    origin_b: VariantOrigin | str,
+    pattern: str,
+) -> str | None:
+    """Map an observed fragment call pattern to cis/trans phase direction."""
+
+    norm_a = VariantOrigin(str(origin_a))
+    norm_b = VariantOrigin(str(origin_b))
+    if pattern == "alt_alt":
+        return "cis"
+    if norm_a is VariantOrigin.SOMATIC and norm_b is VariantOrigin.GERMLINE:
+        return "trans" if pattern == "alt_ref" else None
+    if norm_a is VariantOrigin.GERMLINE and norm_b is VariantOrigin.SOMATIC:
+        return "trans" if pattern == "ref_alt" else None
+    return "trans" if pattern in {"ref_alt", "alt_ref"} else None
+
+
+def pair_support_counts(
+    origin_a: VariantOrigin | str,
+    origin_b: VariantOrigin | str,
+    *,
+    alt_alt: int,
+    ref_alt: int,
+    alt_ref: int,
+) -> tuple[int, int]:
+    """Return (cis_support, trans_support) accounting for somatic-germline asymmetry."""
+
+    norm_a = VariantOrigin(str(origin_a))
+    norm_b = VariantOrigin(str(origin_b))
+    cis_support = alt_alt
+    if norm_a is VariantOrigin.SOMATIC and norm_b is VariantOrigin.GERMLINE:
+        trans_support = alt_ref
+    elif norm_a is VariantOrigin.GERMLINE and norm_b is VariantOrigin.SOMATIC:
+        trans_support = ref_alt
+    else:
+        trans_support = ref_alt + alt_ref
+    return cis_support, trans_support
+
+
 def classify_dna_evidence(
     cis_support: int,
     trans_support: int,

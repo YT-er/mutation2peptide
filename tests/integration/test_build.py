@@ -140,15 +140,19 @@ def test_fixture_vcf_is_readable() -> None:
 
 def _write_annotated_vcf(
     path: Path,
-    records: list[tuple[int, str, str, str, tuple[int, int], bool, int | None]],
+    records: list[
+        tuple[int, str, str, str, tuple[int, int], bool, int | None]
+        | tuple[int, str, str, str, tuple[int, int], bool, int | None, str]
+    ],
     *,
     phased_vcf_sha256: str | None = None,
+    contig_length: int = 120,
 ) -> Path:
     header = pysam.VariantHeader()
     header.add_meta("fileformat", value="VCFv4.3")
     if phased_vcf_sha256 is not None:
         header.add_meta("M2P_PHASED_VCF_SHA256", value=phased_vcf_sha256)
-    header.contigs.add("chr1", length=120)
+    header.contigs.add("chr1", length=contig_length)
     header.info.add("M2P_ORIGIN", 1, "String", "Variant origin")
     header.info.add("M2P_SOURCE_ID", 1, "String", "Original record ID")
     header.info.add("M2P_SOURCE_SAMPLE", 1, "String", "Original sample")
@@ -167,7 +171,12 @@ def _write_annotated_vcf(
     header.formats.add("PS", 1, "Integer", "Phase set")
     header.add_sample("TUMOR")
     with pysam.VariantFile(str(path), "w", header=header) as vcf:
-        for index, (pos1, ref, alt, origin, gt, phased, ps) in enumerate(records, 1):
+        for index, entry in enumerate(records, 1):
+            if len(entry) == 7:
+                pos1, ref, alt, origin, gt, phased, ps = entry
+                consequence = "missense_variant"
+            else:
+                pos1, ref, alt, origin, gt, phased, ps, consequence = entry
             record = vcf.new_record(
                 contig="chr1",
                 start=pos1 - 1,
@@ -180,7 +189,7 @@ def _write_annotated_vcf(
             record.info["M2P_SOURCE_SAMPLE"] = "TUMOR"
             record.info["M2P_PHASE_SOURCE"] = "whatshap" if phased else "unknown"
             record.info["CSQ"] = (
-                f"{alt}|missense_variant|Transcript|ENSTTEST.1|TEST|YES|"
+                f"{alt}|{consequence}|Transcript|ENSTTEST.1|TEST|YES|"
                 "ENSTTEST.1|principal1",
             )
             record.samples["TUMOR"]["GT"] = gt
@@ -457,3 +466,299 @@ def test_build_enumerates_two_unresolved_somatic_variants_as_ambiguous(
         tuple(variant["start"] for variant in cand["somatic_variants"])
         for cand in candidates
     } == {(4,), (10,), (4, 10)}
+
+
+def test_build_retains_non_canonical_splice_and_isolates_germline_disruption(
+    mini_reference: Path, tmp_path: Path
+) -> None:
+    # 1. Benign germline splice_polypyrimidine_tract_variant does not reject somatic neoantigen
+    benign_splice_vcf = _write_annotated_vcf(
+        tmp_path / "benign-splice.annotated.vcf",
+        [
+            (5, "C", "A", "somatic", (0, 1), True, 10, "missense_variant"),
+            (80, "A", "G", "germline", (0, 1), False, None, "splice_polypyrimidine_tract_variant"),
+        ],
+    )
+    benign_out = tmp_path / "benign-splice-out"
+    run = build_results(
+        benign_splice_vcf,
+        mini_reference,
+        FIXTURES / "gencode.v50.mini.gtf",
+        (4,),
+        benign_out,
+    )
+    assert run["statistics"]["candidates"] == 1
+    assert run["statistics"]["peptides"] > 0
+    assert (benign_out / "rejected.tsv").read_text().splitlines() == [
+        "stage\tsource\trecord\treason\tdetail"
+    ]
+
+    # 2. Somatic missense_variant&splice_region_variant is retained with warning
+    somatic_region_vcf = _write_annotated_vcf(
+        tmp_path / "somatic-splice-region.annotated.vcf",
+        [
+            (
+                5,
+                "C",
+                "A",
+                "somatic",
+                (0, 1),
+                True,
+                10,
+                "missense_variant&splice_region_variant",
+            ),
+        ],
+    )
+    region_out = tmp_path / "somatic-splice-region-out"
+    run = build_results(
+        somatic_region_vcf,
+        mini_reference,
+        FIXTURES / "gencode.v50.mini.gtf",
+        (4,),
+        region_out,
+    )
+    assert run["statistics"]["candidates"] == 1
+    assert run["statistics"]["peptides"] > 0
+    candidates = [
+        json.loads(line)
+        for line in (region_out / "candidates.jsonl").read_text().splitlines()
+    ]
+    assert "splice_region_variant" in candidates[0]["warnings"]
+    with (region_out / "peptides.tsv").open() as handle:
+        peptide_rows = list(csv.DictReader(handle, delimiter="\t"))
+    assert all("splice_region_variant" in row["warnings"] for row in peptide_rows)
+
+    # 3. Canonical somatic splice_donor_variant, splice_acceptor_variant, start_lost still reject
+    for idx, (conseq, expected_reason) in enumerate(
+        (
+            ("splice_donor_variant", "splice_consequence"),
+            ("splice_acceptor_variant", "splice_consequence"),
+            ("start_lost", "start_loss"),
+        )
+    ):
+        bad_vcf = _write_annotated_vcf(
+            tmp_path / f"bad-{idx}.annotated.vcf",
+            [(5, "C", "A", "somatic", (0, 1), True, 10, f"missense_variant&{conseq}")],
+        )
+        bad_out = tmp_path / f"bad-out-{idx}"
+        bad_run = build_results(
+            bad_vcf,
+            mini_reference,
+            FIXTURES / "gencode.v50.mini.gtf",
+            (4,),
+            bad_out,
+        )
+        assert bad_run["statistics"]["candidates"] == 0
+        with (bad_out / "rejected.tsv").open() as handle:
+            rej_rows = list(csv.DictReader(handle, delimiter="\t"))
+        assert rej_rows[0]["reason"] == expected_reason
+
+    # 4. Homozygous germline splice_donor rejects; het germline splice_donor warns
+    hom_germ_vcf = _write_annotated_vcf(
+        tmp_path / "hom-germ-splice.annotated.vcf",
+        [
+            (5, "C", "A", "somatic", (0, 1), True, 10, "missense_variant"),
+            (8, "C", "T", "germline", (1, 1), False, None, "splice_donor_variant"),
+        ],
+    )
+    hom_out = tmp_path / "hom-germ-splice-out"
+    hom_run = build_results(
+        hom_germ_vcf,
+        mini_reference,
+        FIXTURES / "gencode.v50.mini.gtf",
+        (4,),
+        hom_out,
+    )
+    assert hom_run["statistics"]["candidates"] == 0
+
+    het_germ_vcf = _write_annotated_vcf(
+        tmp_path / "het-germ-splice.annotated.vcf",
+        [
+            (5, "C", "A", "somatic", (0, 1), True, 10, "missense_variant"),
+            (8, "C", "T", "germline", (0, 1), False, None, "splice_donor_variant"),
+        ],
+    )
+    het_out = tmp_path / "het-germ-splice-out"
+    het_run = build_results(
+        het_germ_vcf,
+        mini_reference,
+        FIXTURES / "gencode.v50.mini.gtf",
+        (4,),
+        het_out,
+    )
+    assert het_run["statistics"]["candidates"] == 1
+    het_cands = [
+        json.loads(line)
+        for line in (het_out / "candidates.jsonl").read_text().splitlines()
+    ]
+    assert "germline_splice_disruption" in het_cands[0]["warnings"]
+    with (het_out / "rejected.tsv").open() as handle:
+        het_rej = list(csv.DictReader(handle, delimiter="\t"))
+    assert len(het_rej) == 1
+    assert het_rej[0]["reason"] == "splice_consequence"
+
+    # 5. Germline exon-boundary projection failure skips germline with warning
+    germ_proj_vcf = _write_annotated_vcf(
+        tmp_path / "germ-proj.annotated.vcf",
+        [
+            (5, "C", "A", "somatic", (0, 1), True, 10, "missense_variant"),
+            (120, "A", "AT", "germline", (0, 1), False, None, "3_prime_UTR_variant"),
+        ],
+    )
+    germ_proj_out = tmp_path / "germ-proj-out"
+    germ_proj_run = build_results(
+        germ_proj_vcf,
+        mini_reference,
+        FIXTURES / "gencode.v50.mini.gtf",
+        (4,),
+        germ_proj_out,
+    )
+    assert germ_proj_run["statistics"]["candidates"] == 1
+    proj_cands = [
+        json.loads(line)
+        for line in (germ_proj_out / "candidates.jsonl").read_text().splitlines()
+    ]
+    assert "germline_projection_skipped" in proj_cands[0]["warnings"]
+    with (germ_proj_out / "rejected.tsv").open() as handle:
+        proj_rej = list(csv.DictReader(handle, delimiter="\t"))
+    assert len(proj_rej) == 1
+    assert proj_rej[0]["reason"] == "projection_failed"
+
+
+def _write_long_transcript_refs(tmp_path: Path) -> tuple[Path, Path]:
+    # 100 codons (0..300) + TAA stop (300..303) + 57 bp 3'UTR (303..360) = 360 bp
+    # Codons 14..15 (0-based 42..48) are GTA ACT so 1-bp deletion at codon 10 stops at codon 14.
+    codons = ["ATG"] + ["GCT"] * 99
+    codons[14] = "GTA"
+    codons[15] = "ACT"
+    cds_seq = "".join(codons)
+    assert len(cds_seq) == 300
+    seq = cds_seq + "TAA" + "CCC" * 19
+    assert len(seq) == 360
+    fasta = tmp_path / "long.fa"
+    fasta.write_text(f">chr1\n{seq}\n")
+    pysam.faidx(str(fasta))
+    gtf = tmp_path / "long.gtf"
+    gtf.write_text(
+        "##description: evidence-based annotation of the human genome (GRCh38), version 50\n"
+        'chr1\tGENCODE\ttranscript\t1\t360\t.\t+\t.\tgene_id "ENSGTEST.1"; '
+        'transcript_id "ENSTTEST"; transcript_version "1"; gene_name "TEST"; '
+        'transcript_type "protein_coding"; tag "MANE_Select";\n'
+        'chr1\tGENCODE\texon\t1\t360\t.\t+\t.\tgene_id "ENSGTEST.1"; '
+        'transcript_id "ENSTTEST"; transcript_version "1"; exon_number "1";\n'
+        'chr1\tGENCODE\tCDS\t1\t303\t.\t+\t0\tgene_id "ENSGTEST.1"; '
+        'transcript_id "ENSTTEST"; transcript_version "1";\n'
+    )
+    return fasta, gtf
+
+
+def test_build_scopes_phasing_and_enumeration_to_local_peptide_window(
+    tmp_path: Path,
+) -> None:
+    fasta, gtf = _write_long_transcript_refs(tmp_path)
+
+    # 1. Near unphased germline (codon 12) + far unphased germline (codon 80) -> 2 AMBIGUOUS
+    near_far_vcf = _write_annotated_vcf(
+        tmp_path / "near-far.annotated.vcf",
+        [
+            (31, "G", "T", "somatic", (0, 1), False, None, "missense_variant"),
+            (37, "G", "C", "germline", (0, 1), False, None, "missense_variant"),
+            (241, "G", "C", "germline", (0, 1), False, None, "missense_variant"),
+        ],
+        contig_length=360,
+    )
+    out1 = tmp_path / "out-near-far"
+    run1 = build_results(near_far_vcf, fasta, gtf, (9,), out1)
+    assert run1["statistics"]["candidates"] == 2
+    assert run1["statistics"]["ambiguous_candidates"] == 2
+    cands1 = [json.loads(line) for line in (out1 / "candidates.jsonl").read_text().splitlines()]
+    assert {len(c["germline_variants"]) for c in cands1} == {0, 1}
+    assert all(
+        all(g["start"] != 240 for g in c["germline_variants"]) for c in cands1
+    )
+
+    # 2. Phased S+G_near + unphased G_far -> COMPLETE (not phase_incomplete)
+    phased_far_vcf = _write_annotated_vcf(
+        tmp_path / "phased-far.annotated.vcf",
+        [
+            (31, "G", "T", "somatic", (0, 1), True, 10, "missense_variant"),
+            (37, "G", "C", "germline", (0, 1), True, 10, "missense_variant"),
+            (241, "G", "C", "germline", (0, 1), False, None, "missense_variant"),
+        ],
+        contig_length=360,
+    )
+    out2 = tmp_path / "out-phased-far"
+    run2 = build_results(phased_far_vcf, fasta, gtf, (9,), out2)
+    assert run2["statistics"]["candidates"] == 1
+    cands2 = [json.loads(line) for line in (out2 / "candidates.jsonl").read_text().splitlines()]
+    assert cands2[0]["phase_status"] == "complete"
+    assert [g["start"] for g in cands2[0]["germline_variants"]] == [36]
+
+    # 3. Two disjoint unphased somatic missense variants -> 2 independent COMPLETE candidates
+    disjoint_vcf = _write_annotated_vcf(
+        tmp_path / "disjoint.annotated.vcf",
+        [
+            (31, "G", "T", "somatic", (0, 1), False, None, "missense_variant"),
+            (241, "G", "C", "somatic", (0, 1), False, None, "missense_variant"),
+        ],
+        contig_length=360,
+    )
+    out3 = tmp_path / "out-disjoint"
+    run3 = build_results(disjoint_vcf, fasta, gtf, (9,), out3)
+    assert run3["statistics"]["candidates"] == 2
+    assert run3["statistics"]["ambiguous_candidates"] == 0
+    cands3 = [json.loads(line) for line in (out3 / "candidates.jsonl").read_text().splitlines()]
+    assert all(c["phase_status"] == "complete" for c in cands3)
+    assert {tuple(v["start"] for v in c["somatic_variants"]) for c in cands3} == {(30,), (240,)}
+
+    # 4. Frameshift stopping at codon 14 keeps tail germline (13) and drops codon 80
+    fs_vcf = _write_annotated_vcf(
+        tmp_path / "frameshift.annotated.vcf",
+        [
+            (32, "CT", "C", "somatic", (0, 1), True, 10, "frameshift_variant"),
+            (40, "G", "A", "germline", (0, 1), True, 10, "missense_variant"),
+            (241, "G", "C", "germline", (0, 1), False, None, "missense_variant"),
+        ],
+        contig_length=360,
+    )
+    out4 = tmp_path / "out-frameshift"
+    run4 = build_results(fs_vcf, fasta, gtf, (9,), out4)
+    assert run4["statistics"]["candidates"] == 1
+    cands4 = [json.loads(line) for line in (out4 / "candidates.jsonl").read_text().splitlines()]
+    assert cands4[0]["phase_status"] == "complete"
+    assert [g["start"] for g in cands4[0]["germline_variants"]] == [39]
+
+    # 5. Upstream somatic stop_gained + downstream somatic missense remain coupled
+    stop_vcf = _write_annotated_vcf(
+        tmp_path / "upstream-stop.annotated.vcf",
+        [
+            (31, "G", "T", "somatic", (0, 1), False, None, "stop_gained"),
+            (241, "G", "C", "somatic", (0, 1), False, None, "missense_variant"),
+        ],
+        contig_length=360,
+    )
+    out5 = tmp_path / "out-upstream-stop"
+    run5 = build_results(stop_vcf, fasta, gtf, (9,), out5)
+    assert run5["statistics"]["candidates"] == 3
+    assert run5["statistics"]["ambiguous_candidates"] == 3
+
+    # 6. Iterative expansion across 6-bp deletion pulls codon 19 into 9-mer window
+    del_expand_vcf = _write_annotated_vcf(
+        tmp_path / "del-expand.annotated.vcf",
+        [
+            (31, "G", "T", "somatic", (0, 1), True, 10, "missense_variant"),
+            (49, "GCTGCTG", "G", "germline", (0, 1), True, 10, "inframe_deletion"),
+            (58, "G", "C", "germline", (0, 1), True, 10, "missense_variant"),
+            (241, "G", "C", "germline", (0, 1), False, None, "missense_variant"),
+        ],
+        contig_length=360,
+    )
+    out6 = tmp_path / "out-del-expand"
+    run6 = build_results(del_expand_vcf, fasta, gtf, (9,), out6)
+    assert run6["statistics"]["candidates"] == 1
+    assert (out6 / "rejected.tsv").read_text().splitlines() == [
+        "stage\tsource\trecord\treason\tdetail"
+    ]
+    cands6 = [json.loads(line) for line in (out6 / "candidates.jsonl").read_text().splitlines()]
+    assert cands6[0]["phase_status"] == "complete"
+    assert [g["start"] for g in cands6[0]["germline_variants"]] == [48, 57]

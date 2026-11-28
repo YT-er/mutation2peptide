@@ -1,0 +1,26 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="All filters passed">
+##fileformat=VCFv4.3
+##contig=<ID=2,length=242193529>
+##contig=<ID=3,length=198295559>
+##contig=<ID=5,length=181538259>
+##contig=<ID=7,length=159345973>
+##contig=<ID=8,length=145138636>
+##contig=<ID=10,length=133797422>
+##contig=<ID=12,length=133275309>
+##contig=<ID=13,length=114364328>
+##contig=<ID=17,length=83257441>
+##contig=<ID=18,length=80373285>
+##contig=<ID=19,length=58617616>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TUMOR
+3	41233707	ctnnb1_tail_cis	G	A	.	PASS	.	GT	0/1
+3	41233840	ctnnb1_past_stop	C	T	.	PASS	.	GT	0/1
+3	179199006	pik3ca_trans_germ	C	A	.	PASS	.	GT	0/1
+7	55019300	egfr_far_germ	G	A	.	PASS	.	GT	0/1
+10	87933144	pten_unbridged_germ	G	A	.	PASS	.	GT	0/1
+12	25245356	kras_g10e_cis	C	T	.	PASS	.	GT	0/1
+12	25245403	kras_intron_splice	T	A	.	PASS	.	GT	0/1
+17	39727874	erbb2_cis_germ	C	A	.	PASS	.	GT	0/1
+18	51078471	smad4_utr_cis	C	A	.	PASS	.	GT	0/1
+19	1207204	stk11_het_splice_donor	G	A	.	PASS	.	GT	0/1

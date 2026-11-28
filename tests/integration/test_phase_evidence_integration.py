@@ -450,3 +450,88 @@ def test_phase_evidence_rejects_reference_mismatch(
     bam = _write_single_end_bam(tmp_path / "bad-ref.bam", reference, (4,))
     with pytest.raises(ValueError, match="REF mismatch"):
         generate_phase_evidence(phased_vcf, bam, mini_reference, tmp_path / "bad-ref")
+
+
+def test_phase_evidence_low_purity_tumor_cis_with_normal_germline_reads(
+    mini_reference: Path, tmp_path: Path
+) -> None:
+    reference = _reference_sequence(mini_reference)
+    # Germline at pos 4 (0-based), somatic at pos 7 (0-based), unphased in VCF
+    plain_vcf = tmp_path / "low-purity.phased.vcf"
+    phased_vcf = tmp_path / "low-purity.phased.vcf.gz"
+    header = pysam.VariantHeader()
+    header.add_meta("fileformat", value="VCFv4.3")
+    header.contigs.add("chr1", length=len(reference))
+    header.info.add("M2P_ORIGIN", 1, "String", "Variant origin")
+    header.info.add("M2P_PHASE_SOURCE", 1, "String", "Phase source")
+    header.formats.add("GT", 1, "String", "Genotype")
+    header.formats.add("PS", 1, "Integer", "Phase set")
+    header.add_sample("TUMOR")
+    with pysam.VariantFile(str(plain_vcf), "w", header=header) as vcf:
+        for pos, origin in ((4, VariantOrigin.GERMLINE), (7, VariantOrigin.SOMATIC)):
+            rec = vcf.new_record(
+                contig="chr1",
+                start=pos,
+                alleles=(reference[pos], "A"),
+                filter="PASS",
+            )
+            rec.info["M2P_ORIGIN"] = str(origin)
+            rec.info["M2P_PHASE_SOURCE"] = "unknown"
+            rec.samples["TUMOR"]["GT"] = (0, 1)
+            rec.samples["TUMOR"].phased = False
+            vcf.write(rec)
+    pysam.tabix_compress(str(plain_vcf), str(phased_vcf), force=True)
+    pysam.tabix_index(str(phased_vcf), preset="vcf", force=True)
+    plain_vcf.unlink()
+
+    bam_path = tmp_path / "low-purity.bam"
+    bam_header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": "chr1", "LN": len(reference)}],
+        "RG": [{"ID": "rg1", "SM": "TUMOR"}],
+    }
+    cis_seq = list(reference[:30])
+    cis_seq[4] = "A"
+    cis_seq[7] = "A"
+    normal_germ_only_seq = list(reference[:30])
+    normal_germ_only_seq[4] = "A"
+    ref_seq = reference[:30]
+    with pysam.AlignmentFile(str(bam_path), "wb", header=bam_header) as bam:
+        for index in range(4):
+            bam.write(_new_read(f"cis-{index}", "".join(cis_seq), 0))
+        for index in range(8):
+            bam.write(_new_read(f"norm-germ-{index}", "".join(normal_germ_only_seq), 0))
+        for index in range(8):
+            bam.write(_new_read(f"norm-ref-{index}", ref_seq, 0))
+    pysam.index(str(bam_path))
+
+    output = tmp_path / "low-purity-evidence"
+    generate_phase_evidence(phased_vcf, bam_path, mini_reference, output)
+    rows = _read_tsv(output / "phase_evidence.tsv")
+    assert len(rows) == 1
+    assert rows[0]["alt_alt"] == "4"
+    assert rows[0]["alt_ref"] == "8"
+    assert rows[0]["ref_ref"] == "8"
+    assert rows[0]["cis_support"] == "4"
+    assert rows[0]["trans_support"] == "0"
+    assert rows[0]["informative_fragments"] == "4"
+    assert rows[0]["evidence_relation"] == "cis"
+
+    fragments = [
+        json.loads(line) for line in (output / "fragments.jsonl").read_text().splitlines()
+    ]
+    norm_germ_fragments = [
+        frag for frag in fragments if frag["query_name"].startswith("norm-germ-")
+    ]
+    assert len(norm_germ_fragments) == 8
+    for frag in norm_germ_fragments:
+        assert frag["pairs"][0]["pattern"] == "alt_ref"
+        assert frag["pairs"][0]["contributes"] is False
+        assert frag["pairs"][0]["direction"] is None
+
+    decisions = tmp_path / "low-purity-decisions.tsv"
+    resolve_phase(phased_vcf, output / "phase_evidence.tsv", decisions)
+    decision_rows = _read_tsv(decisions)
+    assert len(decision_rows) == 1
+    assert decision_rows[0]["decision"] == "CIS"
+    assert decision_rows[0]["evidence_source"] == "DNA_FRAGMENT"

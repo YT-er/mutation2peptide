@@ -1,0 +1,272 @@
+stage	source	record	reason	detail
+build	chr13:48304050:G>A	ENST00000433480.4	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000436963.3	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00000462386.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000465552.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000467505.6	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000469568.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000471014.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000474210.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:10141848:A>G	ENST00000477538.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00000481557.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000482042.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000485265.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:55205437:CG>AA	ENST00000485503.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000497784.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000497784.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000498164.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000498703.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00000502371.3	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000502463.7	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:7676131:G>GTTT	ENST00000505014.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00000505350.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00000508624.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000518376.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000519071.6	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000520751.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000525036.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:7676131:G>GTTT	ENST00000574684.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000578373.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000578630.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000580969.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000582963.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000583038.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000584888.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000586253.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000586358.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000589152.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000590499.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000591126.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000591146.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000592186.5	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000593219.6	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000611848.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:7676131:G>GTTT	ENST00000635293.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000642228.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000642228.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000642272.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000642272.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000642808.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000642808.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000643052.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000643790.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000643790.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000643865.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000644395.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000644501.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000644905.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000644905.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000645305.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000645763.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000646074.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000646427.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000646427.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000646730.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000646730.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000647021.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000669900.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000672942.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:179199000:C>G	ENST00000674534.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:179199000:C>G	ENST00000675467.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:179199000:C>G	ENST00000675786.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000684953.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000685090.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000685232.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000686459.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00000686877.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00000687356.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000688158.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000688574.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000688922.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00000690804.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000691124.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:10141848:A>G	ENST00000696142.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000700022.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:55205437:CG>AA	ENST00000700146.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:55205437:CG>AA	ENST00000700147.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000700890.2	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000700897.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000701097.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000706955.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000707117.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000710265.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00000713636.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00000713637.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:10141848:A>G	ENST00000713813.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:10141848:A>G	ENST00000713814.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:10141848:A>G	ENST00000713816.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr10:87933132:A>G	ENST00000713837.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000713859.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714260.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714262.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714263.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714265.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714267.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714271.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714273.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00000714274.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000714318.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000714319.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000714320.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00000714321.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:7676131:G>GTTT	ENST00000714358.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000715150.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000715152.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000715153.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00000715155.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718572.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718573.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718574.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718575.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718576.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718577.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718578.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718579.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718580.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718581.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718582.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718583.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00000718584.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774797.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774798.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774799.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774800.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774801.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774802.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774803.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774804.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774805.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774806.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774807.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774808.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774809.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774810.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr8:127738634:C>T	ENST00000774811.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00000814431.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:55205437:CG>AA	ENST00000836806.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00000982955.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:179199000:C>G	ENST00000986336.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000995708.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000995708.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00000995711.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00000995711.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:55205437:CG>AA	ENST00000998125.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001001517.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00001005976.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00001005977.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001018292.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001018293.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001018294.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00001023996.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00001026470.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036487.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036489.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036492.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036495.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036498.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036499.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036503.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036505.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr19:1207058:T>C	ENST00001036506.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00001039166.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr18:51078465:T>C	ENST00001039167.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:41233697:CT>C	ENST00001048544.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001051433.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001059301.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001059303.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001059305.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001059309.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001059313.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001059317.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr2:208248511:AT>TCGAA	ENST00001059321.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066796.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066797.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066798.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066799.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066800.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066802.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066803.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001066805.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:7676131:G>GTTT	ENST00001075976.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834725:CT>C	ENST00001080709.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr7:140834732:G>GA	ENST00001080709.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr5:112840839:C>T	ENST00001081087.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00001084871.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00001084873.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr17:39727867:GACACCC>G	ENST00001097257.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr12:25245350:C>T	ENST00001102902.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr13:48304050:G>A	ENST00001116119.1	unsupported_transcript	not a complete protein_coding GENCODE transcript
+build	chr3:10141848:A>G	ENST00000256474.3	start_loss	
+build	chr13:48304050:G>A	ENST00000267163.6	unsupported_consequence	splice_donor_variant
+build	chr19:1207204:G>A	ENST00000326873.12	splice_consequence	heterozygous germline excluded from transcript
+build	chr17:39727867:GACACCC>G	ENST00000394231.8	unsupported_consequence	downstream_gene_variant
+build	chr19:1207204:G>A	ENST00000916853.2	splice_consequence	heterozygous germline excluded from transcript
+build	chr19:1207204:G>A	ENST00000942783.2	splice_consequence	heterozygous germline excluded from transcript
+build	chr13:48304050:G>A	ENST00001131432.1	unsupported_consequence	splice_donor_variant
+build	chr19:1207204:G>A	ENST00001134896.1	splice_consequence	heterozygous germline excluded from transcript
+build	chr17:39727867:GACACCC>G	ENST00001140465.1	unsupported_consequence	downstream_gene_variant
+build	chr3:10141848:A>G	ENST00001142295.1	start_loss	
+build	chr3:10141848:A>G	ENST00000345392.4	start_loss	
+build	chr2:208248511:AT>TCGAA	ENST00000415282.5	transcript_reconstruction_failed	incomplete CDS: ENST00000415282.5
+build	chr2:208248511:AT>TCGAA	ENST00000417583.5	unsupported_consequence	downstream_gene_variant
+build	chr2:208248511:AT>TCGAA	ENST00000451391.5	unsupported_consequence	downstream_gene_variant
+build	chr7:55205437:CG>AA	ENST00000455089.6	unsupported_consequence	downstream_gene_variant
+build	chr3:179199000:C>G	ENST00000468036.1	transcript_reconstruction_failed	incomplete CDS: ENST00000468036.1
+build	chr3:179199000:C>G	ENST00000477735.1	unsupported_consequence	downstream_gene_variant
+build	chr17:7676131:G>GTTT	ENST00000504290.5	unsupported_consequence	upstream_gene_variant
+build	chr17:7676131:G>GTTT	ENST00000504937.5	unsupported_consequence	upstream_gene_variant
+build	chr17:7676131:G>GTTT	ENST00000509690.6	unsupported_consequence	intron_variant
+build	chr17:7676131:G>GTTT	ENST00000510385.5	unsupported_consequence	upstream_gene_variant
+build	chr17:7676131:G>GTTT	ENST00000514944.7	unsupported_consequence	intron_variant
+build	chr8:127738634:C>T	ENST00000517291.2	transcript_reconstruction_failed	incomplete CDS: ENST00000517291.2
+build	chr17:39727867:GACACCC>G	ENST00000577810.2	unsupported_consequence	downstream_gene_variant
+build	chr17:39727867:GACACCC>G	ENST00000580074.1	unsupported_consequence	downstream_gene_variant
+build	chr17:39727867:GACACCC>G	ENST00000582818.5	unsupported_consequence	downstream_gene_variant
+build	chr17:39727867:GACACCC>G	ENST00000584450.6	unsupported_consequence	3_prime_UTR_variant
+build	chr19:1207204:G>A	ENST00000585465.4	splice_consequence	heterozygous germline excluded from transcript
+build	chr19:1207058:T>C	ENST00000585748.3	unsupported_consequence	intron_variant
+build	chr19:1207204:G>A	ENST00000585851.3	splice_consequence	heterozygous germline excluded from transcript
+build	chr18:51078465:T>C	ENST00000593223.3	unsupported_consequence	3_prime_UTR_variant
+build	chr17:7676131:G>GTTT	ENST00000610623.4	unsupported_consequence	upstream_gene_variant
+build	chr17:7676131:G>GTTT	ENST00000618944.4	unsupported_consequence	upstream_gene_variant
+build	chr17:7676131:G>GTTT	ENST00000619186.4	unsupported_consequence	upstream_gene_variant
+build	chr8:127738634:C>T	ENST00000641036.1	unsupported_consequence	downstream_gene_variant
+build	chr8:127738634:C>T	ENST00000641252.1	unsupported_consequence	downstream_gene_variant
+build	chr13:48304050:G>A	ENST00000646097.2	unsupported_consequence	splice_donor_variant
+build	chr13:48304050:G>A	ENST00000650461.2	unsupported_consequence	splice_donor_variant
+build	chr19:1207204:G>A	ENST00000652231.2	splice_consequence	heterozygous germline excluded from transcript
+build	chr12:25245350:C>T	ENST00000692768.2	unsupported_consequence	intron_variant
+build	chr3:10141848:A>G	ENST00000696143.3	start_loss	
+build	chr3:10141848:A>G	ENST00000696153.3	start_loss	
+build	chr7:55205437:CG>AA	ENST00000700145.1	transcript_reconstruction_failed	incomplete CDS: ENST00000700145.1
+build	chr5:112840839:C>T	ENST00000713638.2	unsupported_consequence	3_prime_UTR_variant
+build	chr3:10141848:A>G	ENST00000713811.2	start_loss	
+build	chr3:10141848:A>G	ENST00000713812.1	start_loss	
+build	chr3:10141848:A>G	ENST00000713815.1	start_loss	
+build	chr13:48304050:G>A	ENST00000713856.2	unsupported_consequence	splice_donor_variant
+build	chr13:48304050:G>A	ENST00000713857.2	unsupported_consequence	splice_donor_variant
+build	chr13:48304050:G>A	ENST00000713858.2	unsupported_consequence	splice_donor_variant
+build	chr3:10141848:A>G	ENST00000713982.2	start_loss	
+build	chr19:1207204:G>A	ENST00000714322.2	splice_consequence	heterozygous germline excluded from transcript
+build	chr19:1207204:G>A	ENST00000714323.2	splice_consequence	heterozygous germline excluded from transcript
+build	chr13:48304050:G>A	ENST00000859510.2	unsupported_consequence	splice_donor_variant
+build	chr13:48304050:G>A	ENST00000859511.2	unsupported_consequence	splice_donor_variant
+build	chr19:1207204:G>A	ENST00000916852.2	splice_consequence	heterozygous germline excluded from transcript
+build	chr13:48304050:G>A	ENST00000924352.2	unsupported_consequence	splice_donor_variant
+build	chr17:39727867:GACACCC>G	ENST00000935317.2	unsupported_consequence	downstream_gene_variant
+build	chr17:39727867:GACACCC>G	ENST00000935318.2	unsupported_consequence	downstream_gene_variant
+build	chr13:48304050:G>A	ENST00000941076.2	unsupported_consequence	splice_donor_variant
+build	chr19:1207204:G>A	ENST00000942781.1	splice_consequence	heterozygous germline excluded from transcript
+build	chr19:1207204:G>A	ENST00000942782.2	splice_consequence	heterozygous germline excluded from transcript
+build	chr17:39727867:GACACCC>G	ENST00001005952.1	unsupported_consequence	downstream_gene_variant
+build	chr5:112840839:C>T	ENST00001005978.1	unsupported_consequence	3_prime_UTR_variant
+build	chr5:112840839:C>T	ENST00001026468.1	unsupported_consequence	3_prime_UTR_variant
+build	chr5:112840839:C>T	ENST00001026469.1	unsupported_consequence	3_prime_UTR_variant
+build	chr19:1207204:G>A	ENST00001036508.1	splice_consequence	heterozygous germline excluded from transcript
+build	chr17:39727867:GACACCC>G	ENST00001097256.1	unsupported_consequence	downstream_gene_variant
+build	chr17:39727867:GACACCC>G	ENST00001097258.1	unsupported_consequence	downstream_gene_variant
+build	chr3:10141848:A>G	ENST00001104678.1	start_loss	
+build	chr13:48304050:G>A	ENST00001107552.1	unsupported_consequence	splice_donor_variant
+build	chr17:39727867:GACACCC>G	ENST00001116003.1	unsupported_consequence	downstream_gene_variant
+build	chr13:48304050:G>A	ENST00001116120.1	unsupported_consequence	splice_donor_variant
+build	chr19:1207204:G>A	ENST00001128334.1	splice_consequence	heterozygous germline excluded from transcript

@@ -163,9 +163,9 @@ mutation2peptide phase-evidence \
 相位投票规则：
 
 - `ALT/ALT` 支持 cis。
-- `REF/ALT` 和 `ALT/REF` 支持 trans。
+- 对 somatic–somatic 变异对，`REF/ALT` 和 `ALT/REF` 支持 trans；对 somatic–germline 变异对，仅携带体细胞 ALT 的 `somatic=ALT / germline=REF` 支持 trans，而 `somatic=REF / germline=ALT`（可能来自正常细胞或未突变克隆）仅报告、不参与投票。
 - `REF/REF` 仅报告，不参与投票。
-- 至少需要 3 个携带 ALT 的 informative fragments，且优势方向比例必须达到 80%；否则分别标记为 `insufficient` 或 `conflicting`。
+- 至少需要 3 个有效投票（informative）fragments，且优势方向比例必须达到 80%；否则分别标记为 `insufficient` 或 `conflicting`。
 - 同时根据 VCF 的 phased GT/PS 计算 `vcf_relation`，并输出 `concordant`、`discordant` 或 `not_assessable`。
 
 固定输出：
@@ -204,12 +204,12 @@ mutation2peptide resolve-phase \
 - 相同 PS 且 ALT 位于相同 allele order 的变异视为顺式；相反 allele order 视为反式。
 - 不同或缺失 PS 的关系为未知，不跨 block 组合。
 - 纯合 ALT 应用于所有对应候选单倍型。
-- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。当同一转录本中恰有两个互相对位关系未知（含缺失、跨 block、`UNKNOWN` 或 `CONFLICT`）的异质变异时，`build` 会同时枚举 cis 与 trans 两种二倍体可能并标记 `AMBIGUOUS`（附带 `phase_ambiguous` 警告）；三个及以上未知相位变异的转录本仍标记 `phase_incomplete`。
+- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。`build` 按每个体细胞变异的局部肽段影响窗口（对移码和 stop-loss 延伸至新终止密码子，并纳入上游截短/移码变异）划分簇并评估相位完整度：当同一簇内恰有两个互相对位关系未知（含缺失、跨 block、`UNKNOWN` 或 `CONFLICT`）的异质变异时，`build` 会同时枚举 cis 与 trans 两种二倍体可能并标记 `AMBIGUOUS`（附带 `phase_ambiguous` 警告）；三个及以上未知相位变异的簇标记 `phase_incomplete`。
 - WT 保留候选单倍型上的 germline 变异并移除全部 somatic；MT 在 WT 背景上加入该候选的 somatic 组合。
 - 变异按 cDNA 坐标一次性应用，支持相邻变异、indel 偏移及 reading frame 恢复。
 - frameshift 和 stop-loss 翻译到首个新终止密码子，必要时进入 3′UTR；转录本末端仍无终止密码子时标记 `no_terminal_stop`。
-- splice、start-loss 及跨 exon/intron 边界的复杂记录按转录本拒绝。
-- 只输出覆盖 somatic 改变区域或新连接点的 MT 肽。WT 使用局部坐标锚点提取同长度窗口；纯新生区域没有可靠锚点时 WT 留空。
+- 典型剪接供体/受体位点破坏（`splice_donor_variant`、`splice_acceptor_variant`）与 `start_lost` 对体细胞或纯合胚系变异按转录本拒绝，而 `splice_region_variant`、`splice_polypyrimidine_tract_variant` 等非典型剪接注释保留并附带警告；杂合胚系剪接破坏或外显子边界投影失败仅记录拒绝并跳过该胚系变异（附带警告），不连坐丢弃有效体细胞候选。跨 exon/intron 边界的复杂体细胞记录按转录本/位点拒绝。
+- 只输出覆盖 somatic 改变区域或新连接点的 MT 肽，并过滤与配对 WT 肽完全相同的序列。WT 使用局部坐标锚点提取同长度窗口；纯新生区域没有可靠锚点时 WT 留空。
 - 相同肽序列的不同转录本、变异集合、单倍型或位置来源不合并。
 
 ## build 输出

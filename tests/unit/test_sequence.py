@@ -221,3 +221,46 @@ def test_chimeric_inframe_deletion_distinguishes_synonymous_junction_from_novel_
     assert novel_mt.sequence == "MT"
     assert novel_affected == {1}
     assert novel_boundaries == set()
+
+
+def test_frameshift_synonymous_anchor_does_not_emit_wt_identical_peptide() -> None:
+    # ATG(M) GCT(A) GCT(A) CTT(L) CGG(R) GCT(A) TAA(*) -> del 1 bp in CTT (pos 10: TT->T)
+    # turns CTT+CGG... into CTC(L) GGG(G) CTT(L) TAA(*) -> first affected codon is synonymous L!
+    reference = "ATGGCTGCTCTTCGGGCTTAA"  # WT: MAALRA
+    fs_del = projected(10, "TT", "T")
+    wt = translate_applied(apply_variants(reference, []), 0)
+    mt_applied = apply_variants(reference, [fs_del])
+    mt = translate_applied(mt_applied, 0)
+    mt_to_wt = map_mt_to_wt(mt, wt)
+    affected, boundaries = somatic_effects(
+        mt_applied, mt, wt, mt_to_wt, {fs_del.variant.key}
+    )
+    assert wt.sequence == "MAALRA"
+    assert mt.sequence == "MAALGL"
+    transcript = Transcript(
+        transcript_id="ENST1.1",
+        gene_id="ENSG1.1",
+        gene_name="GENE",
+        contig="chr1",
+        strand="+",
+        interval=Interval(0, len(reference)),
+        biotype="protein_coding",
+    )
+    candidate = ProteinCandidate(
+        candidate_id="cand_fs_syn",
+        transcript=transcript,
+        haplotype="hap1",
+        phase_status=PhaseStatus.COMPLETE,
+        phase_set=None,
+        somatic_variants=[fs_del.variant],
+        germline_variants=[],
+        wt_protein=wt.sequence,
+        mt_protein=mt.sequence,
+        affected_positions=affected,
+        affected_boundaries=boundaries,
+        mt_to_wt=mt_to_wt,
+    )
+    peptides = generate_peptides([candidate], (4,))
+    assert peptides
+    assert all(record.mt_peptide != record.wt_peptide for record in peptides)
+    assert [record.mt_peptide for record in peptides] == ["AALG", "ALGL"]

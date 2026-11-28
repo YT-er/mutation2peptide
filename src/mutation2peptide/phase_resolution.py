@@ -15,6 +15,7 @@ from .phase_common import (
     decision_id,
     expected_concordance,
     pair_id,
+    pair_support_counts,
     vcf_relation,
 )
 from .phase_evidence import PAIR_FIELDS
@@ -198,6 +199,8 @@ def _parse_nonnegative_int(
 def _validate_dna_summary(
     row: dict[str, str],
     line_number: int,
+    origin_a: str,
+    origin_b: str,
 ) -> tuple[int, str]:
     counts = {
         field: _parse_nonnegative_int(row, field, line_number)
@@ -232,11 +235,17 @@ def _validate_dna_summary(
         raise ValueError(
             f"phase evidence line {line_number}: fragments_considered is inconsistent"
         )
-    if counts["cis_support"] != counts["alt_alt"]:
+    expected_cis, expected_trans = pair_support_counts(
+        origin_a,
+        origin_b,
+        alt_alt=counts["alt_alt"],
+        ref_alt=counts["ref_alt"],
+        alt_ref=counts["alt_ref"],
+    )
+    if counts["cis_support"] != expected_cis:
         raise ValueError(
             f"phase evidence line {line_number}: cis_support is inconsistent"
         )
-    expected_trans = counts["ref_alt"] + counts["alt_ref"]
     if counts["trans_support"] != expected_trans:
         raise ValueError(
             f"phase evidence line {line_number}: trans_support is inconsistent"
@@ -384,7 +393,7 @@ def _resolve_row(
         )
     vcf_rel = vcf_relation(variant_a, variant_b)
     _require_equal(row, "vcf_relation", vcf_rel, line_number)
-    thresholds = _validate_dna_summary(row, line_number)
+    thresholds = _validate_dna_summary(row, line_number, origin_a, origin_b)
     dna_relation = row["evidence_relation"]
     _require_equal(
         row,

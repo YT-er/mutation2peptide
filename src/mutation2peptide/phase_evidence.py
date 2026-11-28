@@ -21,6 +21,8 @@ from .phase_common import (
     expected_concordance,
     matching_ends,
     pair_id,
+    pair_pattern_direction,
+    pair_support_counts,
     vcf_relation,
 )
 from .variants import (
@@ -710,8 +712,13 @@ def _pair_result(
     min_dominant_fraction: float,
 ) -> dict[str, object]:
     counts = pair.counts
-    cis_support = counts["alt_alt"]
-    trans_support = counts["ref_alt"] + counts["alt_ref"]
+    cis_support, trans_support = pair_support_counts(
+        pair.variant_a.origin,
+        pair.variant_b.origin,
+        alt_alt=counts["alt_alt"],
+        ref_alt=counts["ref_alt"],
+        alt_ref=counts["alt_ref"],
+    )
     informative, dominant, evidence_relation = classify_dna_evidence(
         cis_support,
         trans_support,
@@ -839,11 +846,7 @@ def _evaluate_fragment(
         involved.update(key)
         if category != "no_call":
             has_emittable_pair = True
-        direction = None
-        if category == "alt_alt":
-            direction = "cis"
-        elif category in {"ref_alt", "alt_ref"}:
-            direction = "trans"
+        direction = pair_pattern_direction(variant_a.origin, variant_b.origin, category)
         pair_details.append(
             {
                 "pair_id": pair.pair_id,

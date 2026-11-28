@@ -1,0 +1,90 @@
+{
+  "inputs": {
+    "annotated_vcf": {
+      "path": "/private/var/folders/mx/9j4kcqr925vgrr0xh14kb0wm0000gn/T/pytest-of-chenxiangjian/pytest-15/test_real_reference_multi_muta0/patient.annotated.vcf.gz",
+      "sha256": "2573ab1d93e5c7a850c8c9bc1028340a870f02a6bcaa1df6c2e76495b33ed33d"
+    },
+    "gtf": {
+      "path": "/Users/chenxiangjian/.vep/gencode/gencode.v50.annotation.gtf.gz",
+      "sha256": "83fba3e9b03f0b8c958f3595c6c350adc55f468abf8b0e47b6d5284cfe13a453"
+    },
+    "phase_decisions": {
+      "path": "/Users/chenxiangjian/Documents/AIproject/mutation2peptide/examples/sample_output/phase_decisions.tsv",
+      "sha256": "2043e76094648e33eb782e09ea1458930904c65ac713d40e091c1ecfc9c13cec"
+    },
+    "reference_fasta": {
+      "path": "/Users/chenxiangjian/.vep/fasta/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz",
+      "sha256": "8ae5aeb9d9a322cca10a287ad5b45072bf78f7678d3b167ba8b742e136c0d4ef"
+    }
+  },
+  "outputs": {
+    "candidates_jsonl": "candidates.jsonl",
+    "peptides_fasta": "peptides.fasta",
+    "peptides_tsv": "peptides.tsv",
+    "proteins_fasta": "proteins.fasta",
+    "rejected_tsv": "rejected.tsv",
+    "run_json": "run.json"
+  },
+  "parameters": {
+    "peptide_lengths": [
+      9,
+      10
+    ]
+  },
+  "references": {
+    "assembly": "GRCh38.p14",
+    "ensembl": 116,
+    "gencode": "v50"
+  },
+  "sample": "TUMOR",
+  "statistics": {
+    "ambiguous_candidates": 14,
+    "candidates": 262,
+    "input_variants": 26,
+    "peptides": 7008,
+    "phase_decisions": {
+      "candidates_with_decisions": 144,
+      "conflict_candidates": 0,
+      "input_pairs": 7
+    },
+    "rejections": 271,
+    "variant_outcomes": {
+      "candidate": 19,
+      "no_candidate": 4,
+      "rejected": 3
+    }
+  },
+  "tool_versions": {
+    "mutation2peptide": "0.1.0",
+    "python": "3.12.13",
+    "vep": "v116.0"
+  },
+  "variant_outcomes": {
+    "chr10:87933132:A>G": "candidate",
+    "chr10:87933144:G>A": "candidate",
+    "chr12:25245350:C>T": "candidate",
+    "chr12:25245356:C>T": "candidate",
+    "chr12:25245403:T>A": "no_candidate",
+    "chr13:48304050:G>A": "rejected",
+    "chr17:39727867:GACACCC>G": "candidate",
+    "chr17:39727874:C>A": "candidate",
+    "chr17:7676131:G>GTTT": "candidate",
+    "chr18:51078465:T>C": "candidate",
+    "chr18:51078471:C>A": "candidate",
+    "chr19:1207058:T>C": "candidate",
+    "chr19:1207204:G>A": "rejected",
+    "chr2:208248511:AT>TCGAA": "candidate",
+    "chr3:10141848:A>G": "rejected",
+    "chr3:179199000:C>G": "candidate",
+    "chr3:179199006:C>A": "no_candidate",
+    "chr3:41233697:CT>C": "candidate",
+    "chr3:41233707:G>A": "candidate",
+    "chr3:41233840:C>T": "no_candidate",
+    "chr5:112840839:C>T": "candidate",
+    "chr7:140834725:CT>C": "candidate",
+    "chr7:140834732:G>GA": "candidate",
+    "chr7:55019300:G>A": "no_candidate",
+    "chr7:55205437:CG>AA": "candidate",
+    "chr8:127738634:C>T": "candidate"
+  }
+}

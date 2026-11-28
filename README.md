@@ -221,9 +221,9 @@ quality are recorded as `NO_CALL`.
 Phasing votes follow these rules:
 
 - `ALT/ALT` supports cis.
-- `REF/ALT` and `ALT/REF` support trans.
+- For somatic–somatic pairs, both `REF/ALT` and `ALT/REF` support trans; for somatic–germline pairs, only somatic-ALT/germline-REF fragments support trans, while somatic-REF/germline-ALT fragments (which can originate from normal cells or unmutated clones) are reported without voting.
 - `REF/REF` is reported but does not vote.
-- At least three ALT-bearing informative fragments are required, and the
+- At least three voting informative fragments are required, and the
   dominant-relation fraction must reach 80%; otherwise the evidence is labeled
   `insufficient` or `conflicting`, respectively.
 - `vcf_relation` is also derived from phased GT/PS in the VCF, and the comparison
@@ -291,12 +291,15 @@ relation. A header-only evidence TSV is a successful zero-pair run.
   not combined across blocks.
 - A homozygous ALT is applied to every corresponding candidate haplotype.
 - An unphased somatic variant produces its own candidate and is combined only with
-  homozygous or explicitly in-cis variants. When a transcript has exactly two
+  homozygous or explicitly in-cis variants. `build` scopes phasing completeness
+  and haplotype enumeration to each somatic variant's local peptide-affecting
+  window (extending through readthrough for frameshift/stop-loss and coupling
+  upstream truncating/frameshift variants): when a local cluster has exactly two
   heterozygous variants with unresolved mutual phase (unphased, across distinct
   blocks, `UNKNOWN`, or `CONFLICT`), `build` enumerates both cis and trans
   candidate haplotypes and labels them `AMBIGUOUS` (with `phase_ambiguous`
-  warnings); transcripts with three or more unresolved heterozygous variants
-  continue to be labeled `phase_incomplete`.
+  warnings); clusters with three or more unresolved heterozygous variants are
+  labeled `phase_incomplete`.
 - WT retains germline variants on the candidate haplotype and removes all somatic
   variants. MT adds the candidate's somatic combination to that WT background.
 - Variants are applied together in cDNA coordinates, supporting adjacent variants,
@@ -304,11 +307,18 @@ relation. A header-only evidence TSV is a successful zero-pair run.
 - Frameshifts and stop-loss variants are translated to the first new stop codon,
   entering the 3′ UTR when necessary. If the transcript still has no terminal stop,
   it is labeled `no_terminal_stop`.
-- Splice variants, start-loss variants, and complex records spanning exon/intron
-  boundaries are rejected per transcript.
+- Essential splice-site disruptions (`splice_donor_variant`,
+  `splice_acceptor_variant`) and `start_lost` reject the transcript when somatic
+  or homozygous germline, whereas non-canonical annotations such as
+  `splice_region_variant` and `splice_polypyrimidine_tract_variant` are retained
+  with warnings; heterozygous germline splice disruptions or exon-boundary
+  projection failures are logged as rejections and excluded with warnings rather
+  than dropping valid somatic candidates. Complex records spanning exon/intron
+  boundaries are rejected per transcript/site.
 - Only MT peptides covering a somatic change or a newly created sequence junction
-  are emitted. A same-length WT window is extracted with local coordinate anchors;
-  WT is empty when a purely novel region has no reliable anchor.
+  are emitted, and windows identical to their paired WT peptide are excluded. A
+  same-length WT window is extracted with local coordinate anchors; WT is empty
+  when a purely novel region has no reliable anchor.
 - Identical peptide sequences from distinct transcripts, variant sets, haplotypes,
   or positions remain separate.
 

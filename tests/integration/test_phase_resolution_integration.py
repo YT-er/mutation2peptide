@@ -10,6 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from mutation2peptide.cli import main
+from mutation2peptide.phase_common import pair_support_counts
 from mutation2peptide.phase_evidence import PAIR_FIELDS
 from mutation2peptide.phase_resolution import DECISION_FIELDS, resolve_phase
 
@@ -95,16 +96,27 @@ def _evidence_row(
     if dna_relation == "cis":
         counts["alt_alt"] = 3
     elif dna_relation == "trans":
-        counts["ref_alt"] = 3
+        if first.origin == "somatic" and second.origin == "germline":
+            counts["alt_ref"] = 3
+        else:
+            counts["ref_alt"] = 3
     elif dna_relation == "insufficient":
         counts["alt_alt"] = 2
     elif dna_relation == "conflicting":
         counts["alt_alt"] = 2
-        counts["ref_alt"] = 2
+        if first.origin == "somatic" and second.origin == "germline":
+            counts["alt_ref"] = 2
+        else:
+            counts["ref_alt"] = 2
     else:
         raise AssertionError(dna_relation)
-    cis_support = counts["alt_alt"]
-    trans_support = counts["ref_alt"] + counts["alt_ref"]
+    cis_support, trans_support = pair_support_counts(
+        first.origin,
+        second.origin,
+        alt_alt=counts["alt_alt"],
+        ref_alt=counts["ref_alt"],
+        alt_ref=counts["alt_ref"],
+    )
     informative = cis_support + trans_support
     dominant = max(cis_support, trans_support) / informative
     vcf_relation = _vcf_relation(first, second)
@@ -281,6 +293,21 @@ def test_resolve_phase_rejects_stale_or_duplicate_evidence(tmp_path: Path) -> No
     _write_evidence(duplicate, [row, row])
     with pytest.raises(ValueError, match="duplicate variant pair"):
         resolve_phase(phased_vcf, duplicate, tmp_path / "duplicate-output.tsv")
+
+    wrong_trans = tmp_path / "wrong-trans.tsv"
+    wrong_trans_row = dict(row)
+    wrong_trans_row["alt_alt"] = "0"
+    wrong_trans_row["ref_alt"] = "3"
+    wrong_trans_row["alt_ref"] = "0"
+    wrong_trans_row["cis_support"] = "0"
+    wrong_trans_row["trans_support"] = "3"
+    wrong_trans_row["informative_fragments"] = "3"
+    wrong_trans_row["dominant_fraction"] = "1.000000"
+    wrong_trans_row["evidence_relation"] = "trans"
+    wrong_trans_row["concordance"] = "discordant"
+    _write_evidence(wrong_trans, [wrong_trans_row])
+    with pytest.raises(ValueError, match="trans_support is inconsistent"):
+        resolve_phase(phased_vcf, wrong_trans, tmp_path / "wrong-trans-output.tsv")
 
 
 def test_resolve_phase_refuses_to_overwrite_an_input(tmp_path: Path) -> None:

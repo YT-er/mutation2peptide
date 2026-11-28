@@ -295,6 +295,66 @@ def test_pair_thresholds_rr_exclusion_and_vcf_concordance() -> None:
     assert _pair_result(unknown_pair, 3, 0.8)["concordance"] == "not_assessable"
 
 
+def test_tumor_aware_somatic_germline_phase_counts() -> None:
+    germline_first = _variant(2, "C", "T", origin=VariantOrigin.GERMLINE)
+    somatic_second = _variant(5, "G", "A", origin=VariantOrigin.SOMATIC)
+
+    # Low tumor purity CIS: 10 tumor alt_alt + 40 normal alt_ref + 50 ref_ref
+    gs_cis = PairEvidence(germline_first, somatic_second)
+    gs_cis.counts.update({"alt_alt": 10, "alt_ref": 40, "ref_alt": 0, "ref_ref": 50})
+    gs_cis_row = _pair_result(gs_cis, 3, 0.8)
+    assert gs_cis_row["cis_support"] == 10
+    assert gs_cis_row["trans_support"] == 0
+    assert gs_cis_row["informative_fragments"] == 10
+    assert gs_cis_row["evidence_relation"] == "cis"
+
+    # True TRANS when germline is first: somatic=ALT/germline=REF (ref_alt) votes trans
+    gs_trans = PairEvidence(germline_first, somatic_second)
+    gs_trans.counts.update({"alt_alt": 0, "alt_ref": 40, "ref_alt": 10, "ref_ref": 50})
+    gs_trans_row = _pair_result(gs_trans, 3, 0.8)
+    assert gs_trans_row["cis_support"] == 0
+    assert gs_trans_row["trans_support"] == 10
+    assert gs_trans_row["informative_fragments"] == 10
+    assert gs_trans_row["evidence_relation"] == "trans"
+
+    # Only germline=ALT/somatic=REF and ref_ref -> insufficient
+    gs_uninformative = PairEvidence(germline_first, somatic_second)
+    gs_uninformative.counts.update({"alt_ref": 30, "ref_ref": 30})
+    gs_uninf_row = _pair_result(gs_uninformative, 3, 0.8)
+    assert gs_uninf_row["cis_support"] == 0
+    assert gs_uninf_row["trans_support"] == 0
+    assert gs_uninf_row["informative_fragments"] == 0
+    assert gs_uninf_row["evidence_relation"] == "insufficient"
+
+    # Mirrored order: somatic first, germline second
+    somatic_first = _variant(2, "C", "T", origin=VariantOrigin.SOMATIC)
+    germline_second = _variant(5, "G", "A", origin=VariantOrigin.GERMLINE)
+
+    sg_cis = PairEvidence(somatic_first, germline_second)
+    sg_cis.counts.update({"alt_alt": 10, "ref_alt": 40, "alt_ref": 0, "ref_ref": 50})
+    sg_cis_row = _pair_result(sg_cis, 3, 0.8)
+    assert sg_cis_row["cis_support"] == 10
+    assert sg_cis_row["trans_support"] == 0
+    assert sg_cis_row["evidence_relation"] == "cis"
+
+    sg_trans = PairEvidence(somatic_first, germline_second)
+    sg_trans.counts.update({"alt_alt": 0, "ref_alt": 40, "alt_ref": 10, "ref_ref": 50})
+    sg_trans_row = _pair_result(sg_trans, 3, 0.8)
+    assert sg_trans_row["cis_support"] == 0
+    assert sg_trans_row["trans_support"] == 10
+    assert sg_trans_row["evidence_relation"] == "trans"
+
+    # Somatic-somatic remains symmetric
+    somatic_a = _variant(2, "C", "T", origin=VariantOrigin.SOMATIC)
+    somatic_b = _variant(5, "G", "A", origin=VariantOrigin.SOMATIC)
+    ss_pair = PairEvidence(somatic_a, somatic_b)
+    ss_pair.counts.update({"alt_alt": 1, "ref_alt": 3, "alt_ref": 2})
+    ss_row = _pair_result(ss_pair, 3, 0.8)
+    assert ss_row["cis_support"] == 1
+    assert ss_row["trans_support"] == 5
+    assert ss_row["evidence_relation"] == "trans"
+
+
 def test_alignment_filters_and_duplicate_override() -> None:
     read = _read("AAAA", [(0, 4)])
     assert _read_filter_reason(read, 20, False, {"rg1": "TUMOR"}, "TUMOR") is None

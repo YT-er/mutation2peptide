@@ -1,0 +1,32 @@
+##fileformat=VCFv4.2
+##FILTER=<ID=PASS,Description="All filters passed">
+##fileformat=VCFv4.3
+##contig=<ID=2,length=242193529>
+##contig=<ID=3,length=198295559>
+##contig=<ID=5,length=181538259>
+##contig=<ID=7,length=159345973>
+##contig=<ID=8,length=145138636>
+##contig=<ID=10,length=133797422>
+##contig=<ID=12,length=133275309>
+##contig=<ID=13,length=114364328>
+##contig=<ID=17,length=83257441>
+##contig=<ID=18,length=80373285>
+##contig=<ID=19,length=58617616>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	TUMOR
+2	208248511	idh1_delins	AT	TCGAA	.	PASS	.	GT	0/1
+3	10141848	vhl_start_lost	A	G	.	PASS	.	GT	0/1
+3	41233697	ctnnb1_frameshift	CT	C	.	PASS	.	GT	0/1
+3	179199000	pik3ca_h_d	C	G	.	PASS	.	GT	0/1
+5	112840839	apc_stop_gained	C	T	.	PASS	.	GT	0/1
+7	55205437	egfr_mnv	CG	AA	.	PASS	.	GT	0/1
+7	140834725	braf_fs_del	CT	C	.	PASS	.	GT	0/1
+7	140834732	braf_fs_ins	G	GA	.	PASS	.	GT	0/1
+8	127738634	myc_synonymous	C	T	.	PASS	.	GT	0/1
+10	87933132	pten_ambig	A	G	.	PASS	.	GT	0/1
+12	25245350	kras_g12d	C	T	.	PASS	.	GT	0/1
+13	48304050	rb1_splice_donor	G	A	.	PASS	.	GT	0/1
+17	7676131	tp53_inframe_ins	G	GTTT	.	PASS	.	GT	0/1
+17	39727867	erbb2_inframe_del	GACACCC	G	.	PASS	.	GT	0/1
+18	51078465	smad4_stoploss	T	C	.	PASS	.	GT	0/1
+19	1207058	stk11_missense	T	C	.	PASS	.	GT	0/1
