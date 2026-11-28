@@ -291,9 +291,12 @@ relation. A header-only evidence TSV is a successful zero-pair run.
   not combined across blocks.
 - A homozygous ALT is applied to every corresponding candidate haplotype.
 - An unphased somatic variant produces its own candidate and is combined only with
-  homozygous or explicitly in-cis variants. If the same transcript contains
-  another coding variant with unknown phase, the candidate is labeled
-  `phase_incomplete`.
+  homozygous or explicitly in-cis variants. When a transcript has exactly two
+  heterozygous variants with unresolved mutual phase (unphased, across distinct
+  blocks, `UNKNOWN`, or `CONFLICT`), `build` enumerates both cis and trans
+  candidate haplotypes and labels them `AMBIGUOUS` (with `phase_ambiguous`
+  warnings); transcripts with three or more unresolved heterozygous variants
+  continue to be labeled `phase_incomplete`.
 - WT retains germline variants on the candidate haplotype and removes all somatic
   variants. MT adds the candidate's somatic combination to that WT background.
 - Variants are applied together in cDNA coordinates, supporting adjacent variants,

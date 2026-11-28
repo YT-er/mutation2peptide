@@ -13,6 +13,7 @@ class VariantOrigin(StrEnum):
 class PhaseStatus(StrEnum):
     COMPLETE = "complete"
     INCOMPLETE = "phase_incomplete"
+    AMBIGUOUS = "AMBIGUOUS"
 
 
 @dataclass(frozen=True, order=True)

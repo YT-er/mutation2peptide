@@ -45,8 +45,23 @@ def test_cis_trans_unknown_and_germline_haplotype_selection() -> None:
     assert hap2[4] is PhaseStatus.COMPLETE
 
     unknown = make_variant(15, phase_set=None, phased=False)
-    unknown_groups = _candidate_groups([first, unknown], [])
-    unknown_group = next(group for group in unknown_groups if group[0].startswith("unknown:"))
+    two_unknown_groups = _candidate_groups([first, unknown], [])
+    assert [group[0] for group in two_unknown_groups] == [
+        "ambiguous:cis:hap1",
+        "ambiguous:trans:hap1",
+        "ambiguous:trans:hap2",
+    ]
+    assert [group[2] for group in two_unknown_groups] == [
+        [first, unknown],
+        [first],
+        [unknown],
+    ]
+    assert all(group[4] is PhaseStatus.AMBIGUOUS for group in two_unknown_groups)
+
+    three_unknown_groups = _candidate_groups([first, cis, unknown], [])
+    unknown_group = next(
+        group for group in three_unknown_groups if group[0].startswith("unknown:")
+    )
     assert unknown_group[4] is PhaseStatus.INCOMPLETE
 
 

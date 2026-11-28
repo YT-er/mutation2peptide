@@ -204,7 +204,7 @@ mutation2peptide resolve-phase \
 - 相同 PS 且 ALT 位于相同 allele order 的变异视为顺式；相反 allele order 视为反式。
 - 不同或缺失 PS 的关系为未知，不跨 block 组合。
 - 纯合 ALT 应用于所有对应候选单倍型。
-- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。同一转录本还有相位未知的编码变异时标记 `phase_incomplete`。
+- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。当同一转录本中恰有两个互相对位关系未知（含缺失、跨 block、`UNKNOWN` 或 `CONFLICT`）的异质变异时，`build` 会同时枚举 cis 与 trans 两种二倍体可能并标记 `AMBIGUOUS`（附带 `phase_ambiguous` 警告）；三个及以上未知相位变异的转录本仍标记 `phase_incomplete`。
 - WT 保留候选单倍型上的 germline 变异并移除全部 somatic；MT 在 WT 背景上加入该候选的 somatic 组合。
 - 变异按 cDNA 坐标一次性应用，支持相邻变异、indel 偏移及 reading frame 恢复。
 - frameshift 和 stop-loss 翻译到首个新终止密码子，必要时进入 3′UTR；转录本末端仍无终止密码子时标记 `no_terminal_stop`。

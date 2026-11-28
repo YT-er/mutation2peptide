@@ -145,7 +145,7 @@ def test_decisions_bridge_distinct_vcf_phase_blocks(tmp_path: Path) -> None:
     assert len(group.phase_decision_ids) == 1
 
 
-def test_conflict_breaks_vcf_cis_pair_into_incomplete_conflicted_candidates(
+def test_conflict_breaks_vcf_cis_pair_into_ambiguous_conflicted_candidates(
     tmp_path: Path,
 ) -> None:
     somatic_a = _variant(3, VariantOrigin.SOMATIC, (0, 1), "10", True)
@@ -159,10 +159,21 @@ def test_conflict_breaks_vcf_cis_pair_into_incomplete_conflicted_candidates(
     groups = group_candidate_haplotypes(
         [somatic_a, somatic_b], [], decisions=decision_set
     )
-    assert len(groups) == 2
-    assert all(group.phase_status is PhaseStatus.INCOMPLETE for group in groups)
-    assert all(group.warnings == ("phase_conflict",) for group in groups)
-    assert [group.somatic_variants for group in groups] == [[somatic_a], [somatic_b]]
+    assert len(groups) == 3
+    assert [group.haplotype for group in groups] == [
+        "ambiguous:cis:hap1",
+        "ambiguous:trans:hap1",
+        "ambiguous:trans:hap2",
+    ]
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in groups)
+    assert all(
+        group.warnings == ("phase_ambiguous", "phase_conflict") for group in groups
+    )
+    assert [group.somatic_variants for group in groups] == [
+        [somatic_a, somatic_b],
+        [somatic_a],
+        [somatic_b],
+    ]
     expected_id = decision_set.decisions[0].decision_id
     assert all(group.phase_decision_ids == (expected_id,) for group in groups)
 
@@ -231,7 +242,7 @@ def test_decision_triangle_contradiction_falls_back_to_singletons(
     assert all(group.phase_decision_ids == expected_ids for group in groups)
 
 
-def test_unknown_decision_keeps_unresolved_singleton_with_decision_id(
+def test_unknown_decision_enumerates_two_variant_cis_and_trans_with_decision_id(
     tmp_path: Path,
 ) -> None:
     somatic = _variant(3, VariantOrigin.SOMATIC)
@@ -243,11 +254,81 @@ def test_unknown_decision_keeps_unresolved_singleton_with_decision_id(
         decisions_path, [somatic, germline], SAMPLE, SHA256
     )
     groups = group_candidate_haplotypes([somatic], [germline], decisions=decision_set)
-    assert len(groups) == 1
-    assert groups[0].haplotype == f"unknown:{somatic.key}"
-    assert groups[0].phase_status is PhaseStatus.INCOMPLETE
-    assert groups[0].warnings == ()
-    assert groups[0].phase_decision_ids == (decision_set.decisions[0].decision_id,)
+    assert len(groups) == 2
+    assert [group.haplotype for group in groups] == [
+        "ambiguous:cis:hap1",
+        "ambiguous:trans:hap1",
+    ]
+    assert [group.germline_variants for group in groups] == [[germline], []]
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in groups)
+    assert all(group.warnings == ("phase_ambiguous",) for group in groups)
+    assert all(
+        group.phase_decision_ids == (decision_set.decisions[0].decision_id,)
+        for group in groups
+    )
+
+
+def test_vcf_only_two_unresolved_somatic_and_germline_enumerates_cis_and_trans() -> None:
+    somatic_unphased = _variant(3, VariantOrigin.SOMATIC)
+    germline_unphased = _variant(6, VariantOrigin.GERMLINE)
+    unphased_groups = group_candidate_haplotypes(
+        [somatic_unphased], [germline_unphased]
+    )
+    assert [group.germline_variants for group in unphased_groups] == [
+        [germline_unphased],
+        [],
+    ]
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in unphased_groups)
+
+    somatic_ps10 = _variant(3, VariantOrigin.SOMATIC, (0, 1), "10", True)
+    germline_ps20 = _variant(6, VariantOrigin.GERMLINE, (0, 1), "20", True)
+    cross_block_groups = group_candidate_haplotypes([somatic_ps10], [germline_ps20])
+    assert [group.germline_variants for group in cross_block_groups] == [
+        [germline_ps20],
+        [],
+    ]
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in cross_block_groups)
+
+
+def test_vcf_only_two_unresolved_somatic_coding_and_utr_enumerates_two_hypotheses() -> None:
+    somatic_coding = _variant(3, VariantOrigin.SOMATIC)
+    somatic_utr = _variant(15, VariantOrigin.SOMATIC)
+    groups = group_candidate_haplotypes(
+        [somatic_coding, somatic_utr], [], seed_keys={somatic_coding.key}
+    )
+    assert len(groups) == 2
+    assert [group.somatic_variants for group in groups] == [
+        [somatic_coding, somatic_utr],
+        [somatic_coding],
+    ]
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in groups)
+
+
+def test_homozygous_somatic_with_two_unresolved_germline_enumerates_four_hypotheses() -> None:
+    homozygous = _variant(3, VariantOrigin.SOMATIC, (1, 1))
+    germline_1 = _variant(6, VariantOrigin.GERMLINE)
+    germline_2 = _variant(9, VariantOrigin.GERMLINE)
+    groups = group_candidate_haplotypes(
+        [homozygous], [germline_1, germline_2], seed_keys={homozygous.key}
+    )
+    assert len(groups) == 4
+    assert [group.germline_variants for group in groups] == [
+        [germline_1, germline_2],
+        [],
+        [germline_1],
+        [germline_2],
+    ]
+    assert all(group.somatic_variants == [homozygous] for group in groups)
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in groups)
+
+
+def test_three_unresolved_variants_do_not_enumerate_ambiguous() -> None:
+    somatic_1 = _variant(3, VariantOrigin.SOMATIC)
+    germline_1 = _variant(6, VariantOrigin.GERMLINE)
+    somatic_2 = _variant(9, VariantOrigin.SOMATIC)
+    groups = group_candidate_haplotypes([somatic_1, somatic_2], [germline_1])
+    assert len(groups) == 2
+    assert all(group.phase_status is PhaseStatus.INCOMPLETE for group in groups)
 
 
 def test_homozygous_somatic_with_decision_phased_germline_emits_both_haplotypes(

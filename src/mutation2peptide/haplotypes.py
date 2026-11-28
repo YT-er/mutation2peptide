@@ -288,6 +288,105 @@ def load_phase_decisions(
     )
 
 
+def _enumerate_two_unresolved_heterozygous(
+    pair_variants: list[Variant],
+    homozygous_somatic: list[Variant],
+    homozygous_germline: list[Variant],
+    seed_somatic: list[Variant],
+    effective_seed_keys: set[str],
+    *,
+    conflicted: bool,
+    decision_ids: tuple[str, ...],
+) -> list[HaplotypeGroup]:
+    first, second = pair_variants
+    hypotheses = (
+        ("ambiguous:cis:hap1", [first, second]),
+        ("ambiguous:cis:hap2", []),
+        ("ambiguous:trans:hap1", [first]),
+        ("ambiguous:trans:hap2", [second]),
+    )
+    warnings = ("phase_ambiguous", "phase_conflict") if conflicted else ("phase_ambiguous",)
+    has_het_somatic_seed = any(
+        variant.origin is VariantOrigin.SOMATIC and variant.key in effective_seed_keys
+        for variant in pair_variants
+    )
+    groups: list[HaplotypeGroup] = []
+    if has_het_somatic_seed:
+        for label, side in hypotheses:
+            if not any(
+                variant.origin is VariantOrigin.SOMATIC
+                and variant.key in effective_seed_keys
+                for variant in side
+            ):
+                continue
+            selected_somatic = sorted(
+                {
+                    *homozygous_somatic,
+                    *[
+                        variant
+                        for variant in side
+                        if variant.origin is VariantOrigin.SOMATIC
+                    ],
+                },
+                key=variant_sort_key,
+            )
+            selected_germline = sorted(
+                {
+                    *homozygous_germline,
+                    *[
+                        variant
+                        for variant in side
+                        if variant.origin is VariantOrigin.GERMLINE
+                    ],
+                },
+                key=variant_sort_key,
+            )
+            groups.append(
+                HaplotypeGroup(
+                    haplotype=label,
+                    phase_set=None,
+                    somatic_variants=selected_somatic,
+                    germline_variants=selected_germline,
+                    phase_status=PhaseStatus.AMBIGUOUS,
+                    warnings=warnings,
+                    phase_decision_ids=decision_ids,
+                )
+            )
+    elif any(variant.is_homozygous_alt for variant in seed_somatic):
+        for label, side in hypotheses:
+            selected_germline = sorted(
+                {
+                    *homozygous_germline,
+                    *[
+                        variant
+                        for variant in side
+                        if variant.origin is VariantOrigin.GERMLINE
+                    ],
+                },
+                key=variant_sort_key,
+            )
+            groups.append(
+                HaplotypeGroup(
+                    haplotype=label,
+                    phase_set=None,
+                    somatic_variants=list(homozygous_somatic),
+                    germline_variants=selected_germline,
+                    phase_status=PhaseStatus.AMBIGUOUS,
+                    warnings=warnings,
+                    phase_decision_ids=decision_ids,
+                )
+            )
+    groups.sort(
+        key=lambda group: (
+            group.haplotype,
+            group.phase_set or "",
+            tuple(variant.key for variant in group.somatic_variants),
+            tuple(variant.key for variant in group.germline_variants),
+        )
+    )
+    return groups
+
+
 def _group_vcf_only(
     somatic: list[Variant],
     germline: list[Variant],
@@ -297,6 +396,29 @@ def _group_vcf_only(
     homozygous = sorted(
         [variant for variant in somatic if variant.is_homozygous_alt], key=variant_sort_key
     )
+    all_heterozygous = sorted(
+        [variant for variant in [*somatic, *germline] if variant.is_heterozygous],
+        key=variant_sort_key,
+    )
+    if len(all_heterozygous) == 2:
+        relation = vcf_relation(
+            _as_phased_variant(all_heterozygous[0]),
+            _as_phased_variant(all_heterozygous[1]),
+        )
+        if relation == "unknown":
+            homozygous_germline = sorted(
+                [variant for variant in germline if variant.is_homozygous_alt],
+                key=variant_sort_key,
+            )
+            return _enumerate_two_unresolved_heterozygous(
+                all_heterozygous,
+                homozygous,
+                homozygous_germline,
+                seed_somatic,
+                seed_keys,
+                conflicted=False,
+                decision_ids=(),
+            )
     heterozygous_seeds = [variant for variant in seed_somatic if not variant.is_homozygous_alt]
     seeds: dict[tuple[str, str | None, int | None], list[Variant]] = {}
     for variant in heterozygous_seeds:
@@ -325,7 +447,6 @@ def _group_vcf_only(
             seeds[("all", None, None)] = []
 
     groups: list[HaplotypeGroup] = []
-    all_heterozygous = [variant for variant in [*somatic, *germline] if variant.is_heterozygous]
     for (haplotype_label, phase_set, haplotype), seed_variants in sorted(seeds.items()):
         selected_somatic = sorted({*homozygous, *seed_variants}, key=variant_sort_key)
         selected_germline = [variant for variant in germline if variant.is_homozygous_alt]
@@ -571,6 +692,21 @@ def group_candidate_haplotypes(
             else:
                 for node in [fk for fk in ordered_het_fks if fk in sub]:
                     resolved_components.append(({node}, set(), {node}, sub, True))
+
+    if len(het_variants) == 2 and len(resolved_components) == 2:
+        conflicted = any(component[4] for component in resolved_components)
+        decision_ids = tuple(
+            sorted({decision.decision_id for decision in local_decisions.values()})
+        )
+        return _enumerate_two_unresolved_heterozygous(
+            het_variants,
+            homozygous_somatic,
+            homozygous_germline,
+            seed_somatic,
+            effective_seed_keys,
+            conflicted=conflicted,
+            decision_ids=decision_ids,
+        )
 
     has_het_somatic_seed = any(
         variant.origin is VariantOrigin.SOMATIC and variant.key in effective_seed_keys

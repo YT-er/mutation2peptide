@@ -27,7 +27,7 @@ RNA 后续作为第二类证据接入 `phase-evidence → resolve-phase`。
 | 0 | 已完成 | 固定当前基线 | 单独整理并提交尚未提交的 `phase-evidence`、CLI、README 和测试 | 不改 `build`；45 个现有测试继续通过 |
 | 1 | 已完成 | 新增 DNA 相位决策文件 | 新增 `resolve-phase`，读取 phased VCF 和 `phase_evidence.tsv`，输出 `phase_decisions.tsv` | 每对变异得到 `CIS/TRANS/UNKNOWN/CONFLICT`、证据来源、理由和稳定 ID；不修改 VCF |
 | 2 | 已完成 | 让 `build` 使用相位决策 | `build` 增加可选 `--phase-decisions`；候选记录关联 decision ID | 有决策文件时按有效关系分组；未提供时保持当前输出和行为不变 |
-| 3 | 计划中 | 两变异未知相位枚举 | 对同一转录本中两个 unresolved heterozygous 变异，同时生成 cis 和 trans 可能序列 | 两套候选都标记 `AMBIGUOUS`，不能伪装成已确定相位 |
+| 3 | 已完成 | 两变异未知相位枚举 | 对同一转录本中两个 unresolved heterozygous 变异，同时生成 cis 和 trans 可能序列 | 两套候选都标记 `AMBIGUOUS`，不能伪装成已确定相位 |
 | 4 | 计划中 | 多变异有限枚举 | 增加 `max_unknown_variants`、`max_haplotype_combinations`，合并相同蛋白结果 | 组合确定、可复现；超过上限输出 `COMBINATORIAL_LIMIT` |
 | 5 | 计划中 | 序列操作级溯源 | 新增 `sequence_audit.jsonl` | 能追踪 `phase decision → transcript → cDNA edit → protein → peptide` |
 | 6 | 计划中 | 肽段聚合视图 | 保留现有逐来源 `peptides.tsv`，新增 `unique_peptides.tsv` 和 `peptide_sources.jsonl` | 相同肽序列聚合，但不丢失转录本、单倍型和变异来源 |

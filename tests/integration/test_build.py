@@ -320,15 +320,22 @@ def test_build_handles_conflict_and_header_only_and_sha_mismatch(
         conflict_out,
         phase_decisions=conflict_tsv,
     )
-    assert run["statistics"]["candidates"] == 2
-    assert run["statistics"]["phase_decisions"]["conflict_candidates"] == 2
+    assert run["statistics"]["candidates"] == 3
+    assert run["statistics"]["ambiguous_candidates"] == 3
+    assert run["statistics"]["phase_decisions"]["conflict_candidates"] == 3
     candidates = [
         json.loads(line)
         for line in (conflict_out / "candidates.jsonl").read_text().splitlines()
     ]
-    assert all("phase_conflict" in cand["warnings"] for cand in candidates)
-    assert all(cand["phase_status"] == "phase_incomplete" for cand in candidates)
-    assert {cand["somatic_variants"][0]["start"] for cand in candidates} == {4, 10}
+    assert all(
+        "phase_ambiguous" in cand["warnings"] and "phase_conflict" in cand["warnings"]
+        for cand in candidates
+    )
+    assert all(cand["phase_status"] == "AMBIGUOUS" for cand in candidates)
+    assert {
+        tuple(variant["start"] for variant in cand["somatic_variants"])
+        for cand in candidates
+    } == {(4,), (10,), (4, 10)}
 
     empty_tsv = _write_decision_file(
         tmp_path / "empty.tsv", [], vcf_sha256=phased_sha
@@ -379,3 +386,74 @@ def test_build_handles_conflict_and_header_only_and_sha_mismatch(
     )
     assert result.exit_code != 0
     assert "does not match annotated VCF header" in result.output
+
+
+def test_build_enumerates_two_unresolved_somatic_and_germline_as_ambiguous(
+    mini_reference: Path, tmp_path: Path
+) -> None:
+    annotated_vcf = _write_annotated_vcf(
+        tmp_path / "unphased-sg.annotated.vcf",
+        [
+            (5, "C", "A", "somatic", (0, 1), False, None),
+            (8, "C", "T", "germline", (0, 1), False, None),
+        ],
+    )
+    output = tmp_path / "ambiguous-sg"
+    run = build_results(
+        annotated_vcf,
+        mini_reference,
+        FIXTURES / "gencode.v50.mini.gtf",
+        (4,),
+        output,
+    )
+    assert run["statistics"]["candidates"] == 2
+    assert run["statistics"]["ambiguous_candidates"] == 2
+    proteins = (output / "proteins.fasta").read_text()
+    assert "MAV" in proteins
+    assert "MDV" in proteins
+    assert "MAA" in proteins
+    assert "MDA" in proteins
+
+    candidates = [
+        json.loads(line)
+        for line in (output / "candidates.jsonl").read_text().splitlines()
+    ]
+    assert all(cand["phase_status"] == "AMBIGUOUS" for cand in candidates)
+    assert all(cand["warnings"] == ["phase_ambiguous"] for cand in candidates)
+
+    with (output / "peptides.tsv").open() as handle:
+        peptide_rows = list(csv.DictReader(handle, delimiter="\t"))
+    assert peptide_rows
+    assert all(row["phase_status"] == "AMBIGUOUS" for row in peptide_rows)
+    assert all(row["warnings"] == "phase_ambiguous" for row in peptide_rows)
+
+
+def test_build_enumerates_two_unresolved_somatic_variants_as_ambiguous(
+    mini_reference: Path, tmp_path: Path
+) -> None:
+    annotated_vcf = _write_annotated_vcf(
+        tmp_path / "unphased-ss.annotated.vcf",
+        [
+            (5, "C", "A", "somatic", (0, 1), False, None),
+            (11, "C", "A", "somatic", (0, 1), False, None),
+        ],
+    )
+    output = tmp_path / "ambiguous-ss"
+    run = build_results(
+        annotated_vcf,
+        mini_reference,
+        FIXTURES / "gencode.v50.mini.gtf",
+        (4,),
+        output,
+    )
+    assert run["statistics"]["candidates"] == 3
+    assert run["statistics"]["ambiguous_candidates"] == 3
+    candidates = [
+        json.loads(line)
+        for line in (output / "candidates.jsonl").read_text().splitlines()
+    ]
+    assert all(cand["phase_status"] == "AMBIGUOUS" for cand in candidates)
+    assert {
+        tuple(variant["start"] for variant in cand["somatic_variants"])
+        for cand in candidates
+    } == {(4,), (10,), (4, 10)}

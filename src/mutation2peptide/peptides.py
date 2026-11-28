@@ -141,6 +141,8 @@ def _build_candidate(
     warnings: list[str] = []
     if phase_status is PhaseStatus.INCOMPLETE:
         warnings.append(str(PhaseStatus.INCOMPLETE))
+    elif phase_status is PhaseStatus.AMBIGUOUS:
+        warnings.append("phase_ambiguous")
     for warning in extra_warnings:
         if warning not in warnings:
             warnings.append(warning)
@@ -533,6 +535,9 @@ def build_results(
     statistics_payload: dict[str, object] = {
         "input_variants": len(variants),
         "candidates": len(candidates),
+        "ambiguous_candidates": sum(
+            1 for item in candidates if item.phase_status is PhaseStatus.AMBIGUOUS
+        ),
         "peptides": len(peptides),
         "rejections": len(rejections),
         "variant_outcomes": {
