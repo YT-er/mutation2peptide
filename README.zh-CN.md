@@ -124,7 +124,7 @@ mutation2peptide annotate \
 
 ### 5. build
 
-`--peptide-lengths` 必填且没有默认值：
+`--peptide-lengths` 必填且没有默认值；可选传入 `resolve-phase` 生成的 `--phase-decisions`：
 
 ```bash
 mutation2peptide build \
@@ -132,8 +132,11 @@ mutation2peptide build \
   --reference-fasta GRCh38.p14.fa \
   --gtf gencode.v50.annotation.gtf.gz \
   --peptide-lengths 8,9,10,11 \
+  --phase-decisions phase_decisions.tsv \
   --output-dir results
 ```
+
+未提供 `--phase-decisions` 时，保持原有的仅基于 VCF `GT/PS` 的重建行为和输出。提供 `--phase-decisions` 时，`build` 会校验样本名、`vcf_relation`、决策规则以及 `annotate` 写入 header 的 `M2P_PHASED_VCF_SHA256`（若存在），按有效相位关系重建跨 block 或未定相单倍型，并在 `candidates.jsonl` 与 `peptides.tsv` 中保留 `phase_decision_ids` 溯源；遇到 `CONFLICT` 时拆分冲突变异并标记 `phase_conflict` 与 `phase_incomplete`。
 
 需要查看外部命令时，将全局选项放在子命令前，例如 `mutation2peptide --verbose normalize ...`。
 
@@ -194,7 +197,7 @@ mutation2peptide resolve-phase \
 - DNA 证据为 `insufficient` 时，回退到明确的 VCF 关系；VCF 也未知时输出 `UNKNOWN`。
 - DNA 证据为 `conflicting` 时始终输出 `CONFLICT`。
 
-`phase_decisions.tsv` 包含与输入绑定的稳定 `decision_id`、原始 `pair_id`、样本、phased VCF SHA-256、两个变异及其来源、最终决策、决定性证据来源、稳定理由代码、VCF 关系和 DNA 关系。只有表头的 evidence TSV 属于成功的零变异对运行。`resolve-phase` 不修改 VCF、不写 GT/PS，也不影响 `annotate` 或 `build`；接入重建属于路线图第 2 项。
+`phase_decisions.tsv` 包含与输入绑定的稳定 `decision_id`、原始 `pair_id`、样本、phased VCF SHA-256、两个变异及其来源、最终决策、决定性证据来源、稳定理由代码、VCF 关系和 DNA 关系。只有表头的 evidence TSV 属于成功的零变异对运行。`resolve-phase` 不修改 VCF、不写 GT/PS；可通过 `build --phase-decisions` 将其接入单倍型重建。
 
 ## 相位、WT 和翻译规则
 

@@ -3,7 +3,12 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from .annotation import read_annotated_variants, vep_header_version
+from .annotation import (
+    phased_vcf_header_sha256,
+    read_annotated_variants,
+    vep_header_version,
+)
+from .haplotypes import PhaseDecisionSet, group_candidate_haplotypes, load_phase_decisions
 from .models import (
     PeptideRecord,
     PhaseStatus,
@@ -37,7 +42,7 @@ from .transcripts import (
     load_transcripts,
     project_variant,
 )
-from .variants import sha256_file, variant_sort_key
+from .variants import sha256_file
 
 CODING_CONSEQUENCES = {
     "coding_sequence_variant",
@@ -96,86 +101,16 @@ def _candidate_groups(
     germline: list[Variant],
     seed_keys: set[str] | None = None,
 ) -> list[tuple[str, str | None, list[Variant], list[Variant], PhaseStatus]]:
-    seed_keys = seed_keys or {variant.key for variant in somatic}
-    seed_somatic = [variant for variant in somatic if variant.key in seed_keys]
-    homozygous = sorted(
-        [variant for variant in somatic if variant.is_homozygous_alt], key=variant_sort_key
-    )
-    heterozygous_seeds = [variant for variant in seed_somatic if not variant.is_homozygous_alt]
-    seeds: dict[tuple[str, str | None, int | None], list[Variant]] = {}
-    for variant in heterozygous_seeds:
-        if variant.phased and variant.phase_set is not None and variant.alt_haplotypes:
-            for haplotype in variant.alt_haplotypes:
-                key = (f"hap{haplotype + 1}", variant.phase_set, haplotype)
-                seeds.setdefault(key, []).append(variant)
-        else:
-            key = (f"unknown:{variant.key}", None, None)
-            seeds[key] = [variant]
-    if not seeds and any(variant.is_homozygous_alt for variant in seed_somatic):
-        phased_context = [
-            variant
-            for variant in [*somatic, *germline]
-            if variant.is_heterozygous and variant.phased and variant.phase_set is not None
-        ]
-        for phase_set in sorted({variant.phase_set for variant in phased_context}):
-            ploidy = max(
-                len(variant.genotype)
-                for variant in phased_context
-                if variant.phase_set == phase_set
-            )
-            for haplotype in range(ploidy):
-                seeds[(f"hap{haplotype + 1}", phase_set, haplotype)] = []
-        if not seeds:
-            seeds[("all", None, None)] = []
-
-    groups: list[tuple[str, str | None, list[Variant], list[Variant], PhaseStatus]] = []
-    all_heterozygous = [variant for variant in [*somatic, *germline] if variant.is_heterozygous]
-    for (haplotype_label, phase_set, haplotype), seed_variants in sorted(seeds.items()):
-        selected_somatic = sorted({*homozygous, *seed_variants}, key=variant_sort_key)
-        selected_germline = [variant for variant in germline if variant.is_homozygous_alt]
-        if phase_set is not None and haplotype is not None:
-            selected_somatic.extend(
-                variant
-                for variant in somatic
-                if not variant.is_homozygous_alt
-                and variant.phased
-                and variant.phase_set == phase_set
-                and haplotype in variant.alt_haplotypes
-            )
-            selected_germline.extend(
-                variant
-                for variant in germline
-                if variant.phased
-                and variant.phase_set == phase_set
-                and haplotype in variant.alt_haplotypes
-            )
-        selected_somatic = sorted(set(selected_somatic), key=variant_sort_key)
-        selected_germline = sorted(set(selected_germline), key=variant_sort_key)
-        selected = set(selected_somatic).union(selected_germline)
-        incomplete = False
-        for other in all_heterozygous:
-            if other in selected:
-                continue
-            explicitly_trans = (
-                phase_set is not None
-                and haplotype is not None
-                and other.phased
-                and other.phase_set == phase_set
-                and haplotype not in other.alt_haplotypes
-            )
-            if not explicitly_trans:
-                incomplete = True
-                break
-        groups.append(
-            (
-                haplotype_label,
-                phase_set,
-                selected_somatic,
-                selected_germline,
-                PhaseStatus.INCOMPLETE if incomplete else PhaseStatus.COMPLETE,
-            )
+    return [
+        (
+            group.haplotype,
+            group.phase_set,
+            group.somatic_variants,
+            group.germline_variants,
+            group.phase_status,
         )
-    return groups
+        for group in group_candidate_haplotypes(somatic, germline, seed_keys, decisions=None)
+    ]
 
 
 def _build_candidate(
@@ -186,6 +121,8 @@ def _build_candidate(
     somatic: list[Variant],
     germline: list[Variant],
     phase_status: PhaseStatus,
+    extra_warnings: tuple[str, ...] = (),
+    phase_decision_ids: tuple[str, ...] = (),
 ) -> ProteinCandidate:
     wt_projected = [projected_by_key[variant.key] for variant in germline]
     mt_projected = [*wt_projected, *[projected_by_key[variant.key] for variant in somatic]]
@@ -204,6 +141,9 @@ def _build_candidate(
     warnings: list[str] = []
     if phase_status is PhaseStatus.INCOMPLETE:
         warnings.append(str(PhaseStatus.INCOMPLETE))
+    for warning in extra_warnings:
+        if warning not in warnings:
+            warnings.append(warning)
     if mt_translation.no_terminal_stop:
         warnings.append("no_terminal_stop")
     variant_keys = sorted(variant.key for variant in [*somatic, *germline])
@@ -228,17 +168,29 @@ def _build_candidate(
         affected_boundaries=boundaries,
         mt_to_wt=mt_to_wt,
         warnings=warnings,
+        phase_decision_ids=list(phase_decision_ids),
     )
 
 
-def build_candidates(
+def _build_candidates_with_decisions(
     annotated_vcf: str | Path,
     reference_fasta: str | Path,
     gtf: str | Path,
-) -> tuple[list[ProteinCandidate], list[Rejection], list[Variant], str]:
+    phase_decisions: str | Path | PhaseDecisionSet | None = None,
+) -> tuple[list[ProteinCandidate], list[Rejection], list[Variant], str, PhaseDecisionSet | None]:
     import pysam
 
     by_transcript, all_variants, sample, transcript_labels = read_annotated_variants(annotated_vcf)
+    decision_set: PhaseDecisionSet | None = None
+    if isinstance(phase_decisions, PhaseDecisionSet):
+        decision_set = phase_decisions
+    elif phase_decisions is not None:
+        decision_set = load_phase_decisions(
+            phase_decisions,
+            all_variants,
+            sample,
+            phased_vcf_header_sha256(annotated_vcf),
+        )
     transcripts = load_transcripts(gtf, set(by_transcript))
     by_base = {key.split(".", 1)[0]: transcript for key, transcript in transcripts.items()}
     candidates: list[ProteinCandidate] = []
@@ -340,21 +292,23 @@ def build_candidates(
             germline = [
                 variant for variant in sequence_variants if variant.origin is VariantOrigin.GERMLINE
             ]
-            for group in _candidate_groups(
+            for group in group_candidate_haplotypes(
                 somatic,
                 germline,
                 {variant.key for variant in somatic_coding},
+                decisions=decision_set,
             ):
-                haplotype, phase_set, selected_somatic, selected_germline, status = group
                 try:
                     candidate = _build_candidate(
                         transcript_sequence,
                         projected_by_key,
-                        haplotype,
-                        phase_set,
-                        selected_somatic,
-                        selected_germline,
-                        status,
+                        group.haplotype,
+                        group.phase_set,
+                        group.somatic_variants,
+                        group.germline_variants,
+                        group.phase_status,
+                        extra_warnings=group.warnings,
+                        phase_decision_ids=group.phase_decision_ids,
                     )
                 except ValueError as exc:
                     rejections.extend(
@@ -365,7 +319,7 @@ def build_candidates(
                             "sequence_build_failed",
                             str(exc),
                         )
-                        for variant in selected_somatic
+                        for variant in group.somatic_variants
                     )
                     continue
                 candidates.append(candidate)
@@ -379,6 +333,21 @@ def build_candidates(
         Rejection("build", variant.key, ".", "no_transcript_annotation")
         for variant in all_variants
         if variant.origin is VariantOrigin.SOMATIC and variant.key not in annotated_keys
+    )
+    return candidates, rejections, all_variants, sample, decision_set
+
+
+def build_candidates(
+    annotated_vcf: str | Path,
+    reference_fasta: str | Path,
+    gtf: str | Path,
+    phase_decisions: str | Path | PhaseDecisionSet | None = None,
+) -> tuple[list[ProteinCandidate], list[Rejection], list[Variant], str]:
+    candidates, rejections, all_variants, sample, _ = _build_candidates_with_decisions(
+        annotated_vcf,
+        reference_fasta,
+        gtf,
+        phase_decisions=phase_decisions,
     )
     return candidates, rejections, all_variants, sample
 
@@ -470,6 +439,7 @@ def generate_peptides(
                             )
                         ),
                         warnings=tuple(candidate.warnings),
+                        phase_decision_ids=tuple(candidate.phase_decision_ids),
                     )
                 )
     return records
@@ -486,6 +456,7 @@ def build_results(
     peptide_lengths: tuple[int, ...],
     output_dir: str | Path,
     tool_versions: dict[str, str] | None = None,
+    phase_decisions: str | Path | None = None,
 ) -> dict[str, object]:
     output_dir = Path(output_dir)
     expected_outputs = [
@@ -499,12 +470,22 @@ def build_results(
             "run.json",
         )
     ]
+    inputs_to_check: tuple[str | Path, ...] = (
+        (annotated_vcf, reference_fasta, gtf, phase_decisions)
+        if phase_decisions is not None
+        else (annotated_vcf, reference_fasta, gtf)
+    )
     assert_distinct_outputs(
-        (annotated_vcf, reference_fasta, gtf),
+        inputs_to_check,
         expected_outputs,
     )
     output_dir.mkdir(parents=True, exist_ok=True)
-    candidates, rejections, variants, sample = build_candidates(annotated_vcf, reference_fasta, gtf)
+    candidates, rejections, variants, sample, decision_set = _build_candidates_with_decisions(
+        annotated_vcf,
+        reference_fasta,
+        gtf,
+        phase_decisions=phase_decisions,
+    )
     peptides = generate_peptides(candidates, peptide_lengths)
     outputs = {
         "peptides_tsv": output_dir / "peptides.tsv",
@@ -538,6 +519,41 @@ def build_results(
     versions = dict(tool_versions or {})
     if vep_version := vep_header_version(annotated_vcf):
         versions["vep"] = vep_version
+    inputs_payload: dict[str, object] = {
+        "annotated_vcf": {
+            "path": str(Path(annotated_vcf).resolve()),
+            "sha256": sha256_file(annotated_vcf),
+        },
+        "reference_fasta": {
+            "path": str(Path(reference_fasta).resolve()),
+            "sha256": sha256_file(reference_fasta),
+        },
+        "gtf": {"path": str(Path(gtf).resolve()), "sha256": sha256_file(gtf)},
+    }
+    statistics_payload: dict[str, object] = {
+        "input_variants": len(variants),
+        "candidates": len(candidates),
+        "peptides": len(peptides),
+        "rejections": len(rejections),
+        "variant_outcomes": {
+            outcome: list(variant_outcomes.values()).count(outcome)
+            for outcome in ("candidate", "no_candidate", "rejected")
+        },
+    }
+    if phase_decisions is not None and decision_set is not None:
+        inputs_payload["phase_decisions"] = {
+            "path": str(Path(phase_decisions).resolve()),
+            "sha256": sha256_file(phase_decisions),
+        }
+        statistics_payload["phase_decisions"] = {
+            "input_pairs": len(decision_set.decisions),
+            "candidates_with_decisions": sum(
+                1 for item in candidates if item.phase_decision_ids
+            ),
+            "conflict_candidates": sum(
+                1 for item in candidates if "phase_conflict" in item.warnings
+            ),
+        }
     run_payload: dict[str, object] = {
         "sample": sample,
         "references": {
@@ -545,29 +561,10 @@ def build_results(
             "gencode": "v50",
             "ensembl": 116,
         },
-        "inputs": {
-            "annotated_vcf": {
-                "path": str(Path(annotated_vcf).resolve()),
-                "sha256": sha256_file(annotated_vcf),
-            },
-            "reference_fasta": {
-                "path": str(Path(reference_fasta).resolve()),
-                "sha256": sha256_file(reference_fasta),
-            },
-            "gtf": {"path": str(Path(gtf).resolve()), "sha256": sha256_file(gtf)},
-        },
+        "inputs": inputs_payload,
         "parameters": {"peptide_lengths": list(peptide_lengths)},
         "tool_versions": versions,
-        "statistics": {
-            "input_variants": len(variants),
-            "candidates": len(candidates),
-            "peptides": len(peptides),
-            "rejections": len(rejections),
-            "variant_outcomes": {
-                outcome: list(variant_outcomes.values()).count(outcome)
-                for outcome in ("candidate", "no_candidate", "rejected")
-            },
-        },
+        "statistics": statistics_payload,
         "variant_outcomes": variant_outcomes,
         "outputs": {name: path.name for name, path in outputs.items()},
     }

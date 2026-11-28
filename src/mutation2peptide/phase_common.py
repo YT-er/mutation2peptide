@@ -77,6 +77,11 @@ def pair_id(
     return f"PE_{hashlib.sha256(value.encode()).hexdigest()[:16]}"
 
 
+def decision_id(sample: str, phased_vcf_sha256: str, pair_identifier: str) -> str:
+    value = f"resolve-phase:v1|{sample}|{phased_vcf_sha256}|{pair_identifier}"
+    return f"PD_{hashlib.sha256(value.encode()).hexdigest()[:16]}"
+
+
 def vcf_relation(variant_a: PhasedVariant, variant_b: PhasedVariant) -> str:
     if (
         not variant_a.phased

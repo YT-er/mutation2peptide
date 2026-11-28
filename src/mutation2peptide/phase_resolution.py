@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import os
 from collections import Counter
 from pathlib import Path
@@ -13,6 +12,7 @@ from .outputs import assert_distinct_outputs, temporary_path_for
 from .phase_common import (
     PhasedVariant,
     classify_dna_evidence,
+    decision_id,
     expected_concordance,
     pair_id,
     vcf_relation,
@@ -160,11 +160,6 @@ def _canonical_evidence_key(value: str, line_number: int, field: str) -> str:
             f"phase evidence line {line_number}: invalid {field}: {value!r}"
         )
     return f"{canonical}:{position}:{ref.upper()}>{alt.upper()}"
-
-
-def _decision_id(sample: str, phased_vcf_sha256: str, pair_identifier: str) -> str:
-    value = f"resolve-phase:v1|{sample}|{phased_vcf_sha256}|{pair_identifier}"
-    return f"PD_{hashlib.sha256(value.encode()).hexdigest()[:16]}"
 
 
 def _require_equal(
@@ -400,7 +395,7 @@ def _resolve_row(
 
     decision, evidence_source, reason = decide_phase(vcf_rel, dna_relation)
     output_row = {
-        "decision_id": _decision_id(sample, phased_vcf_sha256, expected_pair_id),
+        "decision_id": decision_id(sample, phased_vcf_sha256, expected_pair_id),
         "pair_id": expected_pair_id,
         "sample": sample,
         "phased_vcf_sha256": phased_vcf_sha256,

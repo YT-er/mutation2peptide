@@ -140,6 +140,7 @@ class ProteinCandidate:
     affected_boundaries: set[int]
     mt_to_wt: list[int | None]
     warnings: list[str] = field(default_factory=list)
+    phase_decision_ids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,7 @@ class PeptideRecord:
     consequences: tuple[str, ...]
     phase_sources: tuple[str, ...]
     warnings: tuple[str, ...]
+    phase_decision_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -156,7 +156,8 @@ GTF during `build`.
 
 ### 5. `build`
 
-`--peptide-lengths` is required and has no default:
+`--peptide-lengths` is required and has no default; `--phase-decisions` from
+`resolve-phase` may be supplied optionally:
 
 ```bash
 mutation2peptide build \
@@ -164,8 +165,18 @@ mutation2peptide build \
   --reference-fasta GRCh38.p14.fa \
   --gtf gencode.v50.annotation.gtf.gz \
   --peptide-lengths 8,9,10,11 \
+  --phase-decisions phase_decisions.tsv \
   --output-dir results
 ```
+
+When `--phase-decisions` is omitted, `build` preserves the VCF-only `GT/PS`
+reconstruction behavior and outputs. When `--phase-decisions` is provided,
+`build` validates the sample, `vcf_relation`, decision rules, and
+`M2P_PHASED_VCF_SHA256` from the annotated VCF header (when present), groups
+variants by effective phase relations across blocks or unphased sites, and
+records `phase_decision_ids` provenance in `candidates.jsonl` and `peptides.tsv`;
+`CONFLICT` decisions split conflicting alleles and add `phase_conflict` and
+`phase_incomplete` warnings without silently dropping candidates.
 
 To inspect external commands, place the global option before the subcommand, for
 example: `mutation2peptide --verbose normalize ...`.
@@ -269,8 +280,8 @@ Decisions follow these fixed rules:
 `pair_id`, sample, phased-VCF SHA-256, both variants and origins, the final
 decision, decisive evidence source, stable reason code, VCF relation, and DNA
 relation. A header-only evidence TSV is a successful zero-pair run.
-`resolve-phase` does not modify the VCF, write GT/PS, or affect `annotate` or
-`build`; integration with reconstruction is roadmap item 2.
+`resolve-phase` does not modify the VCF or write GT/PS; pass its output to
+`build --phase-decisions` to use those decisions during reconstruction.
 
 ## Phasing, WT, and Translation Rules
 

@@ -100,6 +100,7 @@ PEPTIDE_FIELDS = tuple(
             consequences=(),
             phase_sources=(),
             warnings=(),
+            phase_decision_ids=(),
         )
     ).keys()
 )
@@ -113,6 +114,7 @@ def _tabular_peptide(record: PeptideRecord) -> dict[str, object]:
         "consequences",
         "phase_sources",
         "warnings",
+        "phase_decision_ids",
     ):
         row[field] = ",".join(row[field])
     row["phase_set"] = row["phase_set"] or ""

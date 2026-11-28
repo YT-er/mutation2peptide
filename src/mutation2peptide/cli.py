@@ -266,12 +266,19 @@ def annotate_command(
     required=True,
     help="逗号分隔的正整数，例如 8,9,10,11。",
 )
+@click.option(
+    "--phase-decisions",
+    default=None,
+    type=FILE,
+    help="可选的 resolve-phase 相位决策 TSV。",
+)
 @click.option("--output-dir", required=True, type=click.Path(file_okay=False, path_type=Path))
 def build_command(
     annotated_vcf: Path,
     reference_fasta: Path,
     gtf: Path,
     peptide_lengths: str,
+    phase_decisions: Path | None,
     output_dir: Path,
 ) -> None:
     """重建个体化 WT/MT 蛋白并输出突变肽。"""
@@ -285,6 +292,7 @@ def build_command(
             lengths,
             output_dir,
             {"mutation2peptide": __version__, "python": platform.python_version()},
+            phase_decisions=phase_decisions,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from exc
