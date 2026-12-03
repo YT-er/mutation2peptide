@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 
-from .models import PeptideRecord, ProteinCandidate, Rejection, json_ready
+from .models import PeptideRecord, ProteinCandidate, Rejection, UniquePeptideRecord, json_ready
 
 REJECTION_FIELDS = ("stage", "source", "record", "reason", "detail")
 
@@ -101,6 +101,8 @@ PEPTIDE_FIELDS = tuple(
             phase_sources=(),
             warnings=(),
             phase_decision_ids=(),
+            merged_haplotypes=(),
+            in_same_wt_protein=False,
         )
     ).keys()
 )
@@ -115,11 +117,13 @@ def _tabular_peptide(record: PeptideRecord) -> dict[str, object]:
         "phase_sources",
         "warnings",
         "phase_decision_ids",
+        "merged_haplotypes",
     ):
         row[field] = ",".join(row[field])
     row["phase_set"] = row["phase_set"] or ""
     row["wt_start"] = "" if row["wt_start"] is None else row["wt_start"] + 1
     row["mt_start"] = row["mt_start"] + 1
+    row["in_same_wt_protein"] = "true" if record.in_same_wt_protein else "false"
     return row
 
 
@@ -152,3 +156,83 @@ def write_protein_fasta(path: str | Path, candidates: Iterable[ProteinCandidate]
         lines.extend((f">{candidate.candidate_id}|type=WT", candidate.wt_protein))
         lines.extend((f">{candidate.candidate_id}|type=MT", candidate.mt_protein))
     atomic_text(path, "\n".join(lines) + ("\n" if lines else ""))
+
+
+UNIQUE_PEPTIDE_FIELDS = (
+    "unique_peptide_id",
+    "mt_peptide",
+    "length",
+    "source_count",
+    "candidate_count",
+    "transcript_count",
+    "gene_names",
+    "gene_ids",
+    "transcript_ids",
+    "candidate_ids",
+    "peptide_ids",
+    "haplotypes",
+    "phase_statuses",
+    "phase_sets",
+    "phase_decision_ids",
+    "wt_peptides",
+    "somatic_variants",
+    "germline_variants",
+    "consequences",
+    "phase_sources",
+    "warnings",
+    "has_complete_phase",
+    "all_ambiguous",
+    "any_in_same_wt_protein",
+    "all_in_same_wt_protein",
+)
+
+_UNIQUE_TUPLE_FIELDS = (
+    "gene_names",
+    "gene_ids",
+    "transcript_ids",
+    "candidate_ids",
+    "peptide_ids",
+    "haplotypes",
+    "phase_statuses",
+    "phase_sets",
+    "phase_decision_ids",
+    "wt_peptides",
+    "somatic_variants",
+    "germline_variants",
+    "consequences",
+    "phase_sources",
+    "warnings",
+)
+
+
+def _tabular_unique_peptide(record: UniquePeptideRecord) -> dict[str, object]:
+    row = {field: getattr(record, field) for field in UNIQUE_PEPTIDE_FIELDS}
+    for field in _UNIQUE_TUPLE_FIELDS:
+        row[field] = ",".join(row[field])
+    row["has_complete_phase"] = "true" if record.has_complete_phase else "false"
+    row["all_ambiguous"] = "true" if record.all_ambiguous else "false"
+    row["any_in_same_wt_protein"] = "true" if record.any_in_same_wt_protein else "false"
+    row["all_in_same_wt_protein"] = "true" if record.all_in_same_wt_protein else "false"
+    return row
+
+
+def write_unique_peptide_tsv(
+    path: str | Path, records: Iterable[UniquePeptideRecord]
+) -> None:
+    target = ensure_parent(path)
+    temporary = temporary_path_for(target)
+    try:
+        with temporary.open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=UNIQUE_PEPTIDE_FIELDS, delimiter="\t")
+            writer.writeheader()
+            for record in records:
+                writer.writerow(_tabular_unique_peptide(record))
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_peptide_sources_jsonl(
+    path: str | Path, records: Iterable[UniquePeptideRecord]
+) -> None:
+    write_jsonl(path, records)

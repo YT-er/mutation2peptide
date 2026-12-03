@@ -9,6 +9,7 @@ from mutation2peptide.haplotypes import (
     _as_phased_variant,
     group_candidate_haplotypes,
     load_phase_decisions,
+    plan_candidate_haplotypes,
 )
 from mutation2peptide.models import PhaseStatus, Variant, VariantOrigin
 from mutation2peptide.phase_common import decision_id, pair_id, vcf_relation
@@ -194,20 +195,32 @@ def test_indirect_conflict_splits_on_decision_edges_without_transitive_merge(
     decision_set = load_phase_decisions(
         decisions_path, [somatic_1, germline_1, somatic_2], SAMPLE, SHA256
     )
-    groups = group_candidate_haplotypes(
+    enumerated = group_candidate_haplotypes(
         [somatic_1, somatic_2], [germline_1], decisions=decision_set
     )
-    assert len(groups) == 2
-    by_somatic = {tuple(group.somatic_variants): group for group in groups}
+    assert len(enumerated) == 3
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in enumerated)
+    assert all(
+        group.warnings == ("phase_ambiguous", "phase_conflict") for group in enumerated
+    )
+
+    limited = group_candidate_haplotypes(
+        [somatic_1, somatic_2],
+        [germline_1],
+        decisions=decision_set,
+        max_unknown_variants=2,
+    )
+    assert len(limited) == 2
+    by_somatic = {tuple(group.somatic_variants): group for group in limited}
     group_1 = by_somatic[(somatic_1,)]
     group_2 = by_somatic[(somatic_2,)]
     assert group_1.germline_variants == [germline_1]
-    assert group_1.phase_status is PhaseStatus.INCOMPLETE
-    assert group_1.warnings == ("phase_conflict",)
+    assert group_1.phase_status is PhaseStatus.COMBINATORIAL_LIMIT
+    assert group_1.warnings == ("COMBINATORIAL_LIMIT", "phase_conflict")
     assert len(group_1.phase_decision_ids) == 2
     assert group_2.germline_variants == []
-    assert group_2.phase_status is PhaseStatus.INCOMPLETE
-    assert group_2.warnings == ("phase_conflict",)
+    assert group_2.phase_status is PhaseStatus.COMBINATORIAL_LIMIT
+    assert group_2.warnings == ("COMBINATORIAL_LIMIT", "phase_conflict")
     assert group_2.phase_decision_ids == (decision_set.decisions[1].decision_id,)
 
 
@@ -228,18 +241,33 @@ def test_decision_triangle_contradiction_falls_back_to_singletons(
     decision_set = load_phase_decisions(
         decisions_path, [somatic_1, germline_1, somatic_2], SAMPLE, SHA256
     )
-    groups = group_candidate_haplotypes(
+    enumerated = group_candidate_haplotypes(
         [somatic_1, somatic_2], [germline_1], decisions=decision_set
     )
-    assert len(groups) == 2
+    assert len(enumerated) == 6
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in enumerated)
+    assert all(
+        group.warnings == ("phase_ambiguous", "phase_conflict") for group in enumerated
+    )
+
+    limited = group_candidate_haplotypes(
+        [somatic_1, somatic_2],
+        [germline_1],
+        decisions=decision_set,
+        max_unknown_variants=2,
+    )
+    assert len(limited) == 2
     expected_ids = tuple(sorted(d.decision_id for d in decision_set.decisions))
-    assert {tuple(group.somatic_variants) for group in groups} == {
+    assert {tuple(group.somatic_variants) for group in limited} == {
         (somatic_1,),
         (somatic_2,),
     }
-    assert all(group.germline_variants == [] for group in groups)
-    assert all(group.warnings == ("phase_conflict",) for group in groups)
-    assert all(group.phase_decision_ids == expected_ids for group in groups)
+    assert all(group.germline_variants == [] for group in limited)
+    assert all(group.phase_status is PhaseStatus.COMBINATORIAL_LIMIT for group in limited)
+    assert all(
+        group.warnings == ("COMBINATORIAL_LIMIT", "phase_conflict") for group in limited
+    )
+    assert all(group.phase_decision_ids == expected_ids for group in limited)
 
 
 def test_unknown_decision_enumerates_two_variant_cis_and_trans_with_decision_id(
@@ -322,13 +350,104 @@ def test_homozygous_somatic_with_two_unresolved_germline_enumerates_four_hypothe
     assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in groups)
 
 
-def test_three_unresolved_variants_do_not_enumerate_ambiguous() -> None:
+def test_three_unresolved_variants_enumerate_within_limit_and_stop_at_limit() -> None:
     somatic_1 = _variant(3, VariantOrigin.SOMATIC)
     germline_1 = _variant(6, VariantOrigin.GERMLINE)
     somatic_2 = _variant(9, VariantOrigin.SOMATIC)
-    groups = group_candidate_haplotypes([somatic_1, somatic_2], [germline_1])
-    assert len(groups) == 2
-    assert all(group.phase_status is PhaseStatus.INCOMPLETE for group in groups)
+
+    plan = plan_candidate_haplotypes([somatic_1, somatic_2], [germline_1])
+    assert plan.enumerated
+    assert not plan.combinatorial_limit_exceeded
+    assert plan.heterozygous_variant_count == 3
+    assert plan.phase_component_count == 3
+    assert plan.haplotype_combinations_required == 6
+    assert len(plan.groups) == 6
+    assert all(group.phase_status is PhaseStatus.AMBIGUOUS for group in plan.groups)
+    assert all(group.warnings == ("phase_ambiguous",) for group in plan.groups)
+
+    # Reproducible deterministic ordering across calls
+    repeat = plan_candidate_haplotypes([somatic_2, somatic_1], [germline_1])
+    assert [(g.haplotype, g.somatic_variants, g.germline_variants) for g in repeat.groups] == [
+        (g.haplotype, g.somatic_variants, g.germline_variants) for g in plan.groups
+    ]
+
+    # Exceeding max_unknown_variants triggers COMBINATORIAL_LIMIT
+    limited_by_variants = plan_candidate_haplotypes(
+        [somatic_1, somatic_2], [germline_1], max_unknown_variants=2
+    )
+    assert not limited_by_variants.enumerated
+    assert limited_by_variants.combinatorial_limit_exceeded
+    assert limited_by_variants.haplotype_combinations_required == 6
+    assert len(limited_by_variants.groups) == 2
+    assert all(
+        group.phase_status is PhaseStatus.COMBINATORIAL_LIMIT
+        for group in limited_by_variants.groups
+    )
+    assert all(group.warnings == ("COMBINATORIAL_LIMIT",) for group in limited_by_variants.groups)
+
+    # Exceeding max_haplotype_combinations triggers COMBINATORIAL_LIMIT
+    limited_by_combos = plan_candidate_haplotypes(
+        [somatic_1, somatic_2], [germline_1], max_haplotype_combinations=4
+    )
+    assert not limited_by_combos.enumerated
+    assert limited_by_combos.combinatorial_limit_exceeded
+    assert limited_by_combos.haplotype_combinations_required == 6
+    assert all(
+        group.phase_status is PhaseStatus.COMBINATORIAL_LIMIT
+        for group in limited_by_combos.groups
+    )
+
+
+def test_four_unresolved_variants_and_large_cluster_limit_safety() -> None:
+    # 1. Phased block (somatic + germline) + 2 unphased germline -> 4 combos
+    somatic = _variant(3, VariantOrigin.SOMATIC, (0, 1), "10", True)
+    germline_phased = _variant(6, VariantOrigin.GERMLINE, (0, 1), "10", True)
+    germline_u1 = _variant(9, VariantOrigin.GERMLINE)
+    germline_u2 = _variant(12, VariantOrigin.GERMLINE)
+    plan = plan_candidate_haplotypes(
+        [somatic], [germline_phased, germline_u1, germline_u2]
+    )
+    assert plan.enumerated
+    assert plan.heterozygous_variant_count == 4
+    assert plan.phase_component_count == 3
+    assert plan.haplotype_combinations_required == 4
+    assert len(plan.groups) == 4
+    assert {tuple(g.germline_variants) for g in plan.groups} == {
+        (germline_phased,),
+        (germline_phased, germline_u1),
+        (germline_phased, germline_u2),
+        (germline_phased, germline_u1, germline_u2),
+    }
+
+    # 2. Homozygous somatic + 3 unresolved germline = 8 AMBIGUOUS combinations
+    homozygous = _variant(3, VariantOrigin.SOMATIC, (1, 1))
+    hom_plan = plan_candidate_haplotypes(
+        [homozygous],
+        [
+            _variant(6, VariantOrigin.GERMLINE),
+            _variant(9, VariantOrigin.GERMLINE),
+            _variant(12, VariantOrigin.GERMLINE),
+        ],
+        seed_keys={homozygous.key},
+    )
+    assert hom_plan.enumerated
+    assert hom_plan.haplotype_combinations_required == 8
+    assert len(hom_plan.groups) == 8
+    assert all(g.phase_status is PhaseStatus.AMBIGUOUS for g in hom_plan.groups)
+
+    # 3. 20 unphased somatic variants complete immediately without combinatorial explosion
+    many_somatic = [_variant(3 + 3 * i, VariantOrigin.SOMATIC) for i in range(20)]
+    large_plan = plan_candidate_haplotypes(many_somatic, [])
+    assert not large_plan.enumerated
+    assert large_plan.combinatorial_limit_exceeded
+    assert large_plan.haplotype_combinations_required == (1 << 20) - 1
+    assert len(large_plan.groups) == 20
+    assert all(g.phase_status is PhaseStatus.COMBINATORIAL_LIMIT for g in large_plan.groups)
+
+    with pytest.raises(ValueError, match="max_unknown_variants"):
+        plan_candidate_haplotypes([somatic], [], max_unknown_variants=-1)
+    with pytest.raises(ValueError, match="max_haplotype_combinations"):
+        plan_candidate_haplotypes([somatic], [], max_haplotype_combinations=0)
 
 
 def test_homozygous_somatic_with_decision_phased_germline_emits_both_haplotypes(
@@ -421,3 +540,37 @@ def test_load_phase_decisions_validates_integrity_and_empty_header(
     hom_path = _write_decisions(tmp_path / "hom.tsv", [(homozygous, germline, "cis")])
     with pytest.raises(ValueError, match="non-heterozygous"):
         load_phase_decisions(hom_path, [homozygous, germline], SAMPLE, SHA256)
+
+
+def test_overlapping_heterozygous_variants_skip_impossible_cis_and_emit_trans_only() -> None:
+    somatic = Variant(
+        contig="chr1",
+        start=4,
+        ref="A",
+        alt="T",
+        origin=VariantOrigin.SOMATIC,
+        source_id="som",
+        source_sample=SAMPLE,
+        genotype=(0, 1),
+        phased=False,
+        consequences=("missense_variant",),
+    )
+    germline_del = Variant(
+        contig="chr1",
+        start=3,
+        ref="AAA",
+        alt="A",
+        origin=VariantOrigin.GERMLINE,
+        source_id="germ",
+        source_sample=SAMPLE,
+        genotype=(0, 1),
+        phased=False,
+        consequences=("inframe_deletion",),
+    )
+    groups = group_candidate_haplotypes([somatic], [germline_del])
+    assert len(groups) == 1
+    assert groups[0].haplotype == "ambiguous:trans:hap2"
+    assert groups[0].somatic_variants == [somatic]
+    assert groups[0].germline_variants == []
+    assert groups[0].phase_status is PhaseStatus.AMBIGUOUS
+    assert groups[0].warnings == ("phase_ambiguous", "overlapping_alleles_trans_only")

@@ -7,6 +7,10 @@ import click
 
 from . import __version__
 from .annotation import annotate_variants
+from .haplotypes import (
+    DEFAULT_MAX_HAPLOTYPE_COMBINATIONS,
+    DEFAULT_MAX_UNKNOWN_VARIANTS,
+)
 from .outputs import assert_distinct_outputs
 from .peptides import build_results, parse_peptide_lengths
 from .phase_evidence import generate_phase_evidence
@@ -272,6 +276,20 @@ def annotate_command(
     type=FILE,
     help="可选的 resolve-phase 相位决策 TSV。",
 )
+@click.option(
+    "--max-unknown-variants",
+    default=DEFAULT_MAX_UNKNOWN_VARIANTS,
+    show_default=True,
+    type=click.IntRange(min=0),
+    help="局部窗口内允许有限枚举的最大未知相位异质变异数。",
+)
+@click.option(
+    "--max-haplotype-combinations",
+    default=DEFAULT_MAX_HAPLOTYPE_COMBINATIONS,
+    show_default=True,
+    type=click.IntRange(min=1),
+    help="局部窗口内允许枚举的最大单倍型组合数。",
+)
 @click.option("--output-dir", required=True, type=click.Path(file_okay=False, path_type=Path))
 def build_command(
     annotated_vcf: Path,
@@ -279,6 +297,8 @@ def build_command(
     gtf: Path,
     peptide_lengths: str,
     phase_decisions: Path | None,
+    max_unknown_variants: int,
+    max_haplotype_combinations: int,
     output_dir: Path,
 ) -> None:
     """重建个体化 WT/MT 蛋白并输出突变肽。"""
@@ -293,11 +313,14 @@ def build_command(
             output_dir,
             {"mutation2peptide": __version__, "python": platform.python_version()},
             phase_decisions=phase_decisions,
+            max_unknown_variants=max_unknown_variants,
+            max_haplotype_combinations=max_haplotype_combinations,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         raise _fail(exc) from exc
     statistics = run["statistics"]
     click.echo(
         f"构建完成：{statistics['candidates']} 个候选，"
-        f"{statistics['peptides']} 条突变肽；结果位于 {output_dir}"
+        f"{statistics['peptides']} 条突变肽（{statistics['unique_peptides']} 条唯一序列）；"
+        f"结果位于 {output_dir}"
     )

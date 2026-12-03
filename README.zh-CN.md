@@ -90,7 +90,7 @@ mutation2peptide normalize \
   --rejected-output normalize.rejected.tsv
 ```
 
-实际参数为 `bcftools norm -f ... -c e -m -any`，不使用 `-a`，因此不会主动拆散 MNV/delins。完全重复记录合并并保留全部原始 ID；同一 allele 同时标为 somatic 和 germline 时两边均以 `classification_conflict` 拒绝；独立重叠记录拒绝。输出 VCF 自动 bgzip 压缩并建立 `.tbi`。
+实际参数为 `bcftools norm -f ... -c e -m -any`，不使用 `-a`，因此不会主动拆散 MNV/delins。完全重复记录合并并保留全部原始 ID；同一 allele 同时标为 somatic 和 germline 时两边均以 `classification_conflict` 拒绝；不兼容的重叠记录（如纯合或同单倍型顺式重叠）予以拒绝，可共存的杂合反式或多等位重叠记录予以保留并在 `build` 阶段排除不可行的顺式组合。输出 VCF 自动 bgzip 压缩并建立 `.tbi`。
 
 ### 3. phase
 
@@ -124,7 +124,7 @@ mutation2peptide annotate \
 
 ### 5. build
 
-`--peptide-lengths` 必填且没有默认值；可选传入 `resolve-phase` 生成的 `--phase-decisions`：
+`--peptide-lengths` 必填且没有默认值；可选传入 `resolve-phase` 生成的 `--phase-decisions`，并通过 `--max-unknown-variants`（默认 `4`）和 `--max-haplotype-combinations`（默认 `16`）限制局部窗口内的未知相位有限枚举：
 
 ```bash
 mutation2peptide build \
@@ -133,6 +133,8 @@ mutation2peptide build \
   --gtf gencode.v50.annotation.gtf.gz \
   --peptide-lengths 8,9,10,11 \
   --phase-decisions phase_decisions.tsv \
+  --max-unknown-variants 4 \
+  --max-haplotype-combinations 16 \
   --output-dir results
 ```
 
@@ -204,20 +206,23 @@ mutation2peptide resolve-phase \
 - 相同 PS 且 ALT 位于相同 allele order 的变异视为顺式；相反 allele order 视为反式。
 - 不同或缺失 PS 的关系为未知，不跨 block 组合。
 - 纯合 ALT 应用于所有对应候选单倍型。
-- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。`build` 按每个体细胞变异的局部肽段影响窗口（对移码和 stop-loss 延伸至新终止密码子，并纳入上游截短/移码变异）划分簇并评估相位完整度：当同一簇内恰有两个互相对位关系未知（含缺失、跨 block、`UNKNOWN` 或 `CONFLICT`）的异质变异时，`build` 会同时枚举 cis 与 trans 两种二倍体可能并标记 `AMBIGUOUS`（附带 `phase_ambiguous` 警告）；三个及以上未知相位变异的簇标记 `phase_incomplete`。
+- 未定相 somatic 独立生成候选；仅组合纯合及明确顺式变异。`build` 按每个体细胞变异的局部肽段影响窗口（对移码和 stop-loss 延伸至新终止密码子，并纳入上游截短/移码变异）划分簇并评估相位完整度：当同一簇内存在多个未知相位组件且在 `--max-unknown-variants`（默认 `4`）和 `--max-haplotype-combinations`（默认 `16`）上限内时，`build` 会确定性地枚举可能单倍型组合、标记为 `AMBIGUOUS`（附带 `phase_ambiguous` 警告），并合并相同蛋白结果且保留 `merged_haplotypes` 溯源（`merged_equivalent_haplotypes` 警告）；超过任一上限的簇不展开组合，标记为 `COMBINATORIAL_LIMIT`。
 - WT 保留候选单倍型上的 germline 变异并移除全部 somatic；MT 在 WT 背景上加入该候选的 somatic 组合。
 - 变异按 cDNA 坐标一次性应用，支持相邻变异、indel 偏移及 reading frame 恢复。
 - frameshift 和 stop-loss 翻译到首个新终止密码子，必要时进入 3′UTR；转录本末端仍无终止密码子时标记 `no_terminal_stop`。
 - 典型剪接供体/受体位点破坏（`splice_donor_variant`、`splice_acceptor_variant`）与 `start_lost` 对体细胞或纯合胚系变异按转录本拒绝，而 `splice_region_variant`、`splice_polypyrimidine_tract_variant` 等非典型剪接注释保留并附带警告；杂合胚系剪接破坏或外显子边界投影失败仅记录拒绝并跳过该胚系变异（附带警告），不连坐丢弃有效体细胞候选。跨 exon/intron 边界的复杂体细胞记录按转录本/位点拒绝。
 - 只输出覆盖 somatic 改变区域或新连接点的 MT 肽，并过滤与配对 WT 肽完全相同的序列。WT 使用局部坐标锚点提取同长度窗口；纯新生区域没有可靠锚点时 WT 留空。
-- 相同肽序列的不同转录本、变异集合、单倍型或位置来源不合并。
+- 相同肽序列的不同转录本、变异集合、单倍型或位置来源在 `peptides.tsv` 中保持独立，同时在 `unique_peptides.tsv` 和 `peptide_sources.jsonl` 中按 `mt_peptide` 聚合。
 
 ## build 输出
 
-- `peptides.tsv`：MT/WT 肽、位置、基因/转录本、组成变异、phase set/相位来源、后果和警告
+- `peptides.tsv`：逐来源 MT/WT 肽、位置、基因/转录本、组成变异、phase set/相位来源、合并单倍型、`in_same_wt_protein` 同蛋白重复标注、后果和警告
 - `peptides.fasta`：每个来源独立保存 MT，以及存在时的 WT
+- `unique_peptides.tsv`：按唯一 `mt_peptide` 聚合的视图，汇总来源/候选/转录本计数和完整溯源集合
+- `peptide_sources.jsonl`：按唯一 `mt_peptide` 聚合的无损逐来源记录集合
 - `proteins.fasta`：每个候选的完整 WT/MT 蛋白
-- `candidates.jsonl`：逐候选保存完整结构化溯源
+- `candidates.jsonl`：精简结构化候选溯源（含转录本摘要与游程编码的 `mt_to_wt_segments`）
+- `sequence_audit.jsonl`：序列操作级溯源，记录 `phase decision → transcript → cDNA edit → protein → peptide`
 - `run.json`：输入 SHA-256、参考版本、工具版本、参数、统计、逐变异 outcome 和输出清单
 - `rejected.tsv`：build 阶段逐记录/转录本拒绝原因
 

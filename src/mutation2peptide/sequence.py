@@ -4,10 +4,24 @@ from collections.abc import Iterable
 
 from Bio.Data import CodonTable
 
-from .models import AppliedSequence, ProjectedVariant, TranslatedSequence
+from .models import AppliedSequence, CdnaEditOperation, ProjectedVariant, TranslatedSequence
 from .phase_common import matching_ends
 
 _TABLE = CodonTable.unambiguous_dna_by_id[1]
+
+
+def _classify_edit_type(ref: str, alt: str, left: int, right: int) -> str:
+    ref_mid = len(ref) - left - right
+    alt_mid = len(alt) - left - right
+    if ref_mid == 1 and alt_mid == 1:
+        return "snv"
+    if ref_mid > 1 and alt_mid == ref_mid:
+        return "mnv"
+    if ref_mid == 0 and alt_mid > 0:
+        return "insertion"
+    if alt_mid == 0 and ref_mid > 0:
+        return "deletion"
+    return "delins"
 
 
 def apply_variants(reference: str, variants: Iterable[ProjectedVariant]) -> AppliedSequence:
@@ -20,6 +34,7 @@ def apply_variants(reference: str, variants: Iterable[ProjectedVariant]) -> Appl
     base_sources: list[frozenset[str]] = []
     deletion_boundaries: list[tuple[int, str]] = []
     edit_spans: list[tuple[int, int, str, int]] = []
+    edits: list[CdnaEditOperation] = []
     cursor = 0
     for projected in ordered:
         if projected.start < cursor:
@@ -59,6 +74,28 @@ def apply_variants(reference: str, variants: Iterable[ProjectedVariant]) -> Appl
         output_end = len(sequence)
         delta = len(projected.alt) - len(projected.ref)
         edit_spans.append((output_start + left, output_end - right, projected.variant.key, delta))
+        edits.append(
+            CdnaEditOperation(
+                variant_key=projected.variant.key,
+                origin=str(projected.variant.origin),
+                genomic_contig=projected.variant.contig,
+                genomic_start=projected.variant.start,
+                genomic_end=projected.variant.end,
+                genomic_ref=projected.variant.ref,
+                genomic_alt=projected.variant.alt,
+                cdna_ref_start=projected.start,
+                cdna_ref_end=projected.end,
+                cdna_ref=projected.ref,
+                cdna_alt=projected.alt,
+                applied_cdna_start=output_start,
+                applied_cdna_end=output_end,
+                trimmed_applied_start=output_start + left,
+                trimmed_applied_end=output_end - right,
+                length_delta=delta,
+                edit_type=_classify_edit_type(projected.ref, projected.alt, left, right),
+                consequences=tuple(projected.variant.consequences),
+            )
+        )
         if len(projected.ref) > len(projected.alt):
             deletion_boundaries.append((output_start + left, projected.variant.key))
         cursor = projected.end
@@ -75,6 +112,7 @@ def apply_variants(reference: str, variants: Iterable[ProjectedVariant]) -> Appl
         base_sources=base_sources,
         deletion_boundaries=deletion_boundaries,
         edit_spans=edit_spans,
+        edits=edits,
     )
 
 
@@ -83,6 +121,14 @@ def applied_coordinate(applied: AppliedSequence, reference_coordinate: int) -> i
         return applied.reference_map.index(reference_coordinate)
     except ValueError:
         return None
+
+
+def translate_codon_token(codon: str) -> str:
+    if len(codon) != 3 or any(base not in "ACGT" for base in codon):
+        return "X"
+    if codon in _TABLE.stop_codons:
+        return "*"
+    return _TABLE.forward_table[codon]
 
 
 def translate_applied(applied: AppliedSequence, reference_cds_start: int) -> TranslatedSequence:
@@ -96,13 +142,10 @@ def translate_applied(applied: AppliedSequence, reference_cds_start: int) -> Tra
     found_stop = False
     for nucleotide_start in range(cds_start, len(applied.sequence) - 2, 3):
         codon = applied.sequence[nucleotide_start : nucleotide_start + 3]
-        if any(base not in "ACGT" for base in codon):
-            amino_acid = "X"
-        elif codon in _TABLE.stop_codons:
+        amino_acid = translate_codon_token(codon)
+        if amino_acid == "*":
             found_stop = True
             break
-        else:
-            amino_acid = _TABLE.forward_table[codon]
         protein.append(amino_acid)
         nucleotide_map = applied.reference_map[nucleotide_start : nucleotide_start + 3]
         mapped: int | None = None
@@ -201,7 +244,9 @@ def somatic_effects(
     somatic_edits = sorted(
         span for span in mt_applied.edit_spans if span[2] in somatic_keys and span[3] != 0
     )
-    for start, _, _, delta in somatic_edits:
+    for start, end, _, delta in somatic_edits:
+        if end <= mt_translation.cds_start:
+            continue
         aa_start = max(0, (start - mt_translation.cds_start) // 3)
         previous = cumulative_frame
         cumulative_frame = (cumulative_frame + delta) % 3

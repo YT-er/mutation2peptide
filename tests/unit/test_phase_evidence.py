@@ -181,6 +181,48 @@ def test_insertion_deletion_delins_and_shifted_repeat(tmp_path: Path) -> None:
         assert mismatched_call.call is AlleleCall.OTHER
         assert mismatched_call.reason == "non_ref_non_alt_haplotype"
 
+        # Distant flank base with low BQ does not drop a valid shifted indel
+        distant_low_bq = [40] * 11
+        distant_low_bq[10] = 5
+        distant_call = _call_allele(
+            _read("A" * 11, [(0, 4), (2, 1), (0, 7)], qualities=distant_low_bq),
+            shifted,
+            cache,
+            20,
+        )
+        assert distant_call.call is AlleleCall.ALT
+
+        # Mid-span mismatch outside [variant.start, variant.end) returns OTHER, not REF
+        mid_mismatch_read = _read("AAAG" + "A" * 7, [(0, 6), (2, 1), (0, 5)])
+        mid_mismatch_call = _call_allele(mid_mismatch_read, shifted, cache, 20)
+        assert mid_mismatch_call.call is AlleleCall.OTHER
+        assert mid_mismatch_call.reason == "non_ref_non_alt_haplotype"
+
+        # Low BQ inside shifted span returns NO_CALL, not REF
+        span_low_bq = [40] * 11
+        span_low_bq[4] = 5
+        span_bq_call = _call_allele(
+            _read("A" * 11, [(0, 6), (2, 1), (0, 5)], qualities=span_low_bq),
+            shifted,
+            cache,
+            20,
+        )
+        assert span_bq_call.call is AlleleCall.NO_CALL
+        assert span_bq_call.reason == "low_base_quality"
+
+    long_repeat_path = _reference(tmp_path / "long_repeat", "G" + "A" * 15 + "G")
+    with pysam.FastaFile(str(long_repeat_path)) as fasta:
+        cache = _ReferenceTileCache(fasta, {"chr1": "chr1"})
+        long_del = _variant(1, "AA", "A")
+        # Deletion shifted to position 15 (> INDEL_FLANK=10 bp away)
+        long_shifted_read = _read(
+            "G" + "A" * 14 + "G",
+            [(0, 15), (2, 1), (0, 1)],
+        )
+        long_call = _call_allele(long_shifted_read, long_del, cache, 20)
+        assert long_call.call is AlleleCall.ALT
+        assert long_call.reason == "equivalent_shifted_indel"
+
 
 def test_neighboring_mnv_does_not_impersonate_target_deletion(tmp_path: Path) -> None:
     reference = "AACACCAA"

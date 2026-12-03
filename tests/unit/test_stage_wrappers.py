@@ -88,7 +88,7 @@ def test_scan_rejects_genotype_without_alt(tmp_path: Path) -> None:
 def _write_normalized(
     path: Path,
     origin: VariantOrigin,
-    alleles: list[tuple[int, str, str, str]],
+    alleles: list[tuple[int, str, str, str] | tuple[int, str, str, str, tuple[int, int]]],
 ) -> None:
     header = pysam.VariantHeader()
     header.add_meta("fileformat", value="VCFv4.3")
@@ -97,7 +97,12 @@ def _write_normalized(
     header.formats.add("GT", 1, "String", "Genotype")
     header.add_sample("TUMOR")
     with pysam.VariantFile(str(path), "w", header=header) as output:
-        for position, ref, alt, source_id in alleles:
+        for entry in alleles:
+            if len(entry) == 4:
+                position, ref, alt, source_id = entry
+                genotype = (0, 1)
+            else:
+                position, ref, alt, source_id, genotype = entry
             record = output.new_record(
                 contig="chr1",
                 start=position - 1,
@@ -105,7 +110,7 @@ def _write_normalized(
                 filter="PASS",
             )
             record.info["M2P_SOURCE_ID"] = source_id
-            record.samples["TUMOR"]["GT"] = (0, 1)
+            record.samples["TUMOR"]["GT"] = genotype
             output.write(record)
 
 
@@ -119,15 +124,20 @@ def test_normalize_rejects_both_conflicts_and_overlaps_and_merges_duplicates(
         VariantOrigin.SOMATIC,
         [
             (5, "C", "A", "som-conflict"),
-            (10, "AA", "A", "som-overlap"),
+            (10, "AA", "A", "som-overlap", (1, 1)),
             (20, "G", "T", "duplicate-a"),
             (20, "G", "T", "duplicate-b"),
+            (30, "CC", "C", "som-het-overlap", (0, 1)),
         ],
     )
     _write_normalized(
         germline,
         VariantOrigin.GERMLINE,
-        [(5, "C", "A", "germ-conflict"), (11, "A", "T", "germ-overlap")],
+        [
+            (5, "C", "A", "germ-conflict"),
+            (11, "A", "T", "germ-overlap", (0, 1)),
+            (31, "C", "G", "germ-het-overlap", (0, 1)),
+        ],
     )
 
     def fake_normalize(input_path, origin, reference, work_dir, rejections, verbose) -> Path:
@@ -152,10 +162,13 @@ def test_normalize_rejects_both_conflicts_and_overlaps_and_merges_duplicates(
     assert [row["reason"] for row in rows].count("overlapping_record") == 2
     with pysam.VariantFile(str(somatic_output)) as vcf:
         retained = list(vcf)
-        assert len(retained) == 1
-        assert retained[0].info["M2P_SOURCE_ID"] == "duplicate-a|duplicate-b"
+        assert [rec.info["M2P_SOURCE_ID"] for rec in retained] == [
+            "duplicate-a|duplicate-b",
+            "som-het-overlap",
+        ]
     with pysam.VariantFile(str(germline_output)) as vcf:
-        assert list(vcf) == []
+        retained_germ = list(vcf)
+        assert [rec.info["M2P_SOURCE_ID"] for rec in retained_germ] == ["germ-het-overlap"]
 
 
 def _phased_variant(start: int, origin: VariantOrigin, input_ps: str | None) -> Variant:

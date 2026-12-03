@@ -7,3 +7,6 @@ __pycache__/
 .venv/
 build/
 dist/
+.vscode/
+SRP068803_download/
+neoantigen_public_candidates_20260918/

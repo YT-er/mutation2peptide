@@ -11,7 +11,7 @@ from .variants import (
     _compress_vcf,
     _rename_vcf_contigs,
     _run_checked,
-    find_overlapping_variants,
+    find_incompatible_overlapping_variants,
     reference_contig_names,
     stable_phase_set,
 )
@@ -38,10 +38,26 @@ def _read_variants(path: Path, expected_origin: VariantOrigin) -> list[Variant]:
     variants: list[Variant] = []
     with pysam.VariantFile(str(path)) as vcf:
         sample = _single_sample_name(path)
+        optional_info = {
+            name
+            for name in (
+                "M2P_ORIGIN",
+                "M2P_SOURCE_ID",
+                "M2P_SOURCE_SAMPLE",
+                "M2P_INPUT_GT",
+                "M2P_INPUT_PS",
+                "M2P_ORIGINAL_ALLELE",
+            )
+            if name in vcf.header.info
+        }
         for record in vcf:
             if not record.alts or len(record.alts) != 1:
                 raise ValueError(f"{path}: normalized VCF contains a non-biallelic record")
-            origin = VariantOrigin(str(record.info.get("M2P_ORIGIN", expected_origin)))
+            origin = VariantOrigin(
+                str(record.info.get("M2P_ORIGIN", expected_origin))
+                if "M2P_ORIGIN" in optional_info
+                else expected_origin
+            )
             if origin is not expected_origin:
                 raise ValueError(
                     f"{path}: expected {expected_origin} record, found {origin} at "
@@ -58,14 +74,34 @@ def _read_variants(path: Path, expected_origin: VariantOrigin) -> list[Variant]:
                     ref=record.ref.upper(),
                     alt=record.alts[0].upper(),
                     origin=origin,
-                    source_id=str(record.info.get("M2P_SOURCE_ID", record.id or ".")),
-                    source_sample=str(record.info.get("M2P_SOURCE_SAMPLE", sample)),
+                    source_id=(
+                        str(record.info.get("M2P_SOURCE_ID", record.id or "."))
+                        if "M2P_SOURCE_ID" in optional_info
+                        else (record.id or ".")
+                    ),
+                    source_sample=(
+                        str(record.info.get("M2P_SOURCE_SAMPLE", sample))
+                        if "M2P_SOURCE_SAMPLE" in optional_info
+                        else sample
+                    ),
                     genotype=genotype,
                     phased=call.phased,
                     phase_set=str(call.get("PS")) if call.get("PS") is not None else None,
-                    input_gt=str(record.info.get("M2P_INPUT_GT", "")) or None,
-                    input_ps=str(record.info.get("M2P_INPUT_PS", "")) or None,
-                    original_allele=str(record.info.get("M2P_ORIGINAL_ALLELE", "")) or None,
+                    input_gt=(
+                        str(record.info.get("M2P_INPUT_GT", "")) or None
+                        if "M2P_INPUT_GT" in optional_info
+                        else None
+                    ),
+                    input_ps=(
+                        str(record.info.get("M2P_INPUT_PS", "")) or None
+                        if "M2P_INPUT_PS" in optional_info
+                        else None
+                    ),
+                    original_allele=(
+                        str(record.info.get("M2P_ORIGINAL_ALLELE", "")) or None
+                        if "M2P_ORIGINAL_ALLELE" in optional_info
+                        else None
+                    ),
                 )
             )
     return variants
@@ -212,7 +248,7 @@ def phase_variants(
 
     variants = _read_variants(somatic_vcf, VariantOrigin.SOMATIC)
     variants.extend(_read_variants(germline_vcf, VariantOrigin.GERMLINE))
-    overlapping = find_overlapping_variants(variants)
+    overlapping = find_incompatible_overlapping_variants(variants)
     rejections = [
         Rejection("phase", str(variant.origin), variant.key, "overlapping_record")
         for variant in variants

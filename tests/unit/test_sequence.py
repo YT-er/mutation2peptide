@@ -264,3 +264,61 @@ def test_frameshift_synonymous_anchor_does_not_emit_wt_identical_peptide() -> No
     assert peptides
     assert all(record.mt_peptide != record.wt_peptide for record in peptides)
     assert [record.mt_peptide for record in peptides] == ["AALG", "ALGL"]
+
+
+def test_apply_variants_records_cdna_edits_with_shifted_coordinates() -> None:
+    reference = "ATGAAACCCTTTGGGAAACCC"
+    ins = projected(3, "A", "ATTT")  # insertion +3 at cdna 3..4 -> trimmed 4..7
+    snv = projected(8, "C", "G")  # SNV at cdna 8..9 -> shifted +3 to 11..12
+    mnv = projected(10, "TT", "GC")  # MNV at cdna 10..12 -> shifted +3 to 13..15
+    deletion = projected(14, "GAA", "G")  # deletion -2 at cdna 14..17 -> shifted +3 to 17..18
+    delins = projected(18, "CC", "TAG")  # delins +1 at cdna 18..20 -> shifted +1 to 19..22
+
+    applied = apply_variants(reference, [delins, snv, ins, deletion, mnv])
+    assert [edit.edit_type for edit in applied.edits] == [
+        "insertion",
+        "snv",
+        "mnv",
+        "deletion",
+        "delins",
+    ]
+    assert [
+        (edit.cdna_ref_start, edit.cdna_ref_end, edit.applied_cdna_start, edit.applied_cdna_end)
+        for edit in applied.edits
+    ] == [
+        (3, 4, 3, 7),
+        (8, 9, 11, 12),
+        (10, 12, 13, 15),
+        (14, 17, 17, 18),
+        (18, 20, 19, 22),
+    ]
+    assert [(edit.trimmed_applied_start, edit.trimmed_applied_end) for edit in applied.edits] == [
+        (4, 7),
+        (11, 12),
+        (13, 15),
+        (18, 18),
+        (19, 22),
+    ]
+    assert [edit.length_delta for edit in applied.edits] == [3, 0, 0, -2, 1]
+
+
+def test_somatic_effects_ignores_pre_cds_indel_without_false_frameshift() -> None:
+    # 5' UTR insertion (pos 1) before CDS start (pos 6): ATG GCT TAA (MA)
+    reference = "CCAAACATG" + "GCTTAA"
+    cds_start = 6
+    utr_ins = projected(1, "C", "CT")
+    cds_snv = projected(9, "G", "A")  # GCT -> ACT (A -> T)
+    wt = translate_applied(apply_variants(reference, []), cds_start)
+    mt_applied = apply_variants(reference, [utr_ins, cds_snv])
+    mt = translate_applied(mt_applied, cds_start)
+    mt_to_wt = map_mt_to_wt(mt, wt)
+    affected, _ = somatic_effects(
+        mt_applied,
+        mt,
+        wt,
+        mt_to_wt,
+        {utr_ins.variant.key, cds_snv.variant.key},
+    )
+    assert wt.sequence == "MA"
+    assert mt.sequence == "MT"
+    assert affected == {1}

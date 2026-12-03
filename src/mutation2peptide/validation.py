@@ -185,6 +185,29 @@ def command_version(command: str, args: list[str]) -> tuple[str | None, str | No
     return output.splitlines()[0] if output else "unknown", None
 
 
+def has_vep_release_dir(
+    cache_dir: Path, release: str = "116", max_depth: int = 3
+) -> bool:
+    if not cache_dir.is_dir():
+        return False
+    pattern = re.compile(rf"(?<!\d){re.escape(release)}(?!\d)")
+    stack: list[tuple[Path, int]] = [(cache_dir, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > 0 and pattern.search(current.name):
+            return True
+        if depth >= max_depth:
+            continue
+        try:
+            entries = list(current.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir() and not entry.is_symlink():
+                stack.append((entry, depth + 1))
+    return False
+
+
 def validate_external_tools(vep_cache: str | Path) -> tuple[dict[str, str], list[ValidationIssue]]:
     versions: dict[str, str] = {}
     issues: list[ValidationIssue] = []
@@ -207,9 +230,7 @@ def validate_external_tools(vep_cache: str | Path) -> tuple[dict[str, str], list
     cache = Path(vep_cache)
     if not cache.is_dir():
         issues.append(ValidationIssue("error", "vep_cache", f"cache directory not found: {cache}"))
-    elif not any(
-        re.search(r"(?<!\d)116(?!\d)", path.name) for path in cache.rglob("*") if path.is_dir()
-    ):
+    elif not has_vep_release_dir(cache):
         issues.append(ValidationIssue("error", "vep_cache", "VEP cache release 116 was not found"))
     return versions, issues
 

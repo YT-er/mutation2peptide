@@ -8,7 +8,11 @@ from mutation2peptide.models import (
     Variant,
     VariantOrigin,
 )
-from mutation2peptide.peptides import _candidate_groups, generate_peptides
+from mutation2peptide.peptides import (
+    _candidate_groups,
+    aggregate_unique_peptides,
+    generate_peptides,
+)
 
 
 def make_variant(
@@ -59,10 +63,16 @@ def test_cis_trans_unknown_and_germline_haplotype_selection() -> None:
     assert all(group[4] is PhaseStatus.AMBIGUOUS for group in two_unknown_groups)
 
     three_unknown_groups = _candidate_groups([first, cis, unknown], [])
-    unknown_group = next(
-        group for group in three_unknown_groups if group[0].startswith("unknown:")
+    assert len(three_unknown_groups) == 3
+    assert all(group[4] is PhaseStatus.AMBIGUOUS for group in three_unknown_groups)
+
+    limited_three_unknown = _candidate_groups(
+        [first, cis, unknown], [], max_unknown_variants=2
     )
-    assert unknown_group[4] is PhaseStatus.INCOMPLETE
+    unknown_group = next(
+        group for group in limited_three_unknown if group[0].startswith("unknown:")
+    )
+    assert unknown_group[4] is PhaseStatus.COMBINATORIAL_LIMIT
 
 
 def test_homozygous_alt_is_applied_to_each_candidate() -> None:
@@ -115,3 +125,56 @@ def test_novel_peptide_has_empty_wt_and_sources_are_not_deduplicated() -> None:
     assert peptides[0].mt_peptide == peptides[1].mt_peptide == "WXYZ"
     assert peptides[0].wt_peptide == peptides[1].wt_peptide == ""
     assert peptides[0].peptide_id != peptides[1].peptide_id
+
+    aggregated = aggregate_unique_peptides(peptides)
+    assert len(aggregated) == 1
+    unique = aggregated[0]
+    assert unique.mt_peptide == "WXYZ"
+    assert unique.source_count == 2
+    assert unique.candidate_count == 2
+    assert unique.transcript_count == 1
+    assert unique.transcript_ids == ("ENST1.1",)
+    assert unique.candidate_ids == ("cand1", "cand2")
+    assert unique.somatic_variants == ("chr1:4:A>T", "chr1:7:A>T")
+    assert unique.has_complete_phase
+    assert not unique.all_ambiguous
+    assert not unique.any_in_same_wt_protein
+    assert not unique.all_in_same_wt_protein
+    assert len(unique.sources) == 2
+
+
+def test_in_same_wt_protein_annotation_and_aggregation() -> None:
+    transcript = Transcript(
+        transcript_id="ENST1.1",
+        gene_id="ENSG1.1",
+        gene_name="GENE",
+        contig="chr1",
+        strand="+",
+        interval=Interval(0, 30),
+        biotype="protein_coding",
+    )
+    # MEAGTKAGT -> MKAGTKAGT (SNV E>K at pos 1): "KAGT" matches WT[5:9]
+    cand = ProteinCandidate(
+        candidate_id="cand_repeat",
+        transcript=transcript,
+        haplotype="hap1",
+        phase_status=PhaseStatus.COMPLETE,
+        phase_set=None,
+        somatic_variants=[make_variant(3)],
+        germline_variants=[],
+        wt_protein="MEAGTKAGT",
+        mt_protein="MKAGTKAGT",
+        affected_positions={1},
+        affected_boundaries=set(),
+        mt_to_wt=list(range(9)),
+    )
+    peptides = generate_peptides([cand], (4,))
+    by_seq = {record.mt_peptide: record for record in peptides}
+    assert by_seq["KAGT"].in_same_wt_protein is True
+    assert by_seq["MKAG"].in_same_wt_protein is False
+
+    unique = {item.mt_peptide: item for item in aggregate_unique_peptides(peptides)}
+    assert unique["KAGT"].any_in_same_wt_protein is True
+    assert unique["KAGT"].all_in_same_wt_protein is True
+    assert unique["MKAG"].any_in_same_wt_protein is False
+    assert unique["MKAG"].all_in_same_wt_protein is False

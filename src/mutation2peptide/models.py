@@ -14,6 +14,7 @@ class PhaseStatus(StrEnum):
     COMPLETE = "complete"
     INCOMPLETE = "phase_incomplete"
     AMBIGUOUS = "AMBIGUOUS"
+    COMBINATORIAL_LIMIT = "COMBINATORIAL_LIMIT"
 
 
 @dataclass(frozen=True, order=True)
@@ -106,6 +107,28 @@ class ProjectedVariant:
         return self.start + len(self.ref)
 
 
+@dataclass(frozen=True)
+class CdnaEditOperation:
+    variant_key: str
+    origin: str
+    genomic_contig: str
+    genomic_start: int
+    genomic_end: int
+    genomic_ref: str
+    genomic_alt: str
+    cdna_ref_start: int
+    cdna_ref_end: int
+    cdna_ref: str
+    cdna_alt: str
+    applied_cdna_start: int
+    applied_cdna_end: int
+    trimmed_applied_start: int
+    trimmed_applied_end: int
+    length_delta: int
+    edit_type: str
+    consequences: tuple[str, ...] = ()
+
+
 @dataclass
 class AppliedSequence:
     sequence: str
@@ -114,6 +137,7 @@ class AppliedSequence:
     base_sources: list[frozenset[str]]
     deletion_boundaries: list[tuple[int, str]]
     edit_spans: list[tuple[int, int, str, int]]
+    edits: list[CdnaEditOperation] = field(default_factory=list)
 
 
 @dataclass
@@ -142,6 +166,7 @@ class ProteinCandidate:
     mt_to_wt: list[int | None]
     warnings: list[str] = field(default_factory=list)
     phase_decision_ids: list[str] = field(default_factory=list)
+    merged_haplotypes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -165,6 +190,38 @@ class PeptideRecord:
     phase_sources: tuple[str, ...]
     warnings: tuple[str, ...]
     phase_decision_ids: tuple[str, ...] = ()
+    merged_haplotypes: tuple[str, ...] = ()
+    in_same_wt_protein: bool = False
+
+
+@dataclass(frozen=True)
+class UniquePeptideRecord:
+    unique_peptide_id: str
+    mt_peptide: str
+    length: int
+    source_count: int
+    candidate_count: int
+    transcript_count: int
+    gene_names: tuple[str, ...]
+    gene_ids: tuple[str, ...]
+    transcript_ids: tuple[str, ...]
+    candidate_ids: tuple[str, ...]
+    peptide_ids: tuple[str, ...]
+    haplotypes: tuple[str, ...]
+    phase_statuses: tuple[str, ...]
+    phase_sets: tuple[str, ...]
+    phase_decision_ids: tuple[str, ...]
+    wt_peptides: tuple[str, ...]
+    somatic_variants: tuple[str, ...]
+    germline_variants: tuple[str, ...]
+    consequences: tuple[str, ...]
+    phase_sources: tuple[str, ...]
+    warnings: tuple[str, ...]
+    has_complete_phase: bool
+    all_ambiguous: bool
+    any_in_same_wt_protein: bool = False
+    all_in_same_wt_protein: bool = False
+    sources: tuple[PeptideRecord, ...] = ()
 
 
 @dataclass(frozen=True)

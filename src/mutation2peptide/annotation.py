@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .models import Variant, VariantOrigin
 from .outputs import assert_distinct_outputs, ensure_parent
-from .validation import command_version
+from .validation import command_version, has_vep_release_dir
 from .variants import (
     _compress_vcf,
     _rename_vcf_contigs,
@@ -26,9 +26,7 @@ def _check_vep(cache_dir: Path) -> None:
         raise RuntimeError(f"VEP 116 is required, found: {version}")
     if not cache_dir.is_dir():
         raise ValueError(f"VEP cache directory not found: {cache_dir}")
-    if not any(
-        path.is_dir() and re.search(r"(?<!\d)116(?!\d)", path.name) for path in cache_dir.rglob("*")
-    ):
+    if not has_vep_release_dir(cache_dir):
         raise ValueError(f"VEP cache release 116 was not found below: {cache_dir}")
 
 
@@ -147,7 +145,16 @@ def read_annotated_variants(
         sample = samples[0]
         fields = _csq_fields(vcf)
         optional_info = {
-            name for name in ("M2P_ORIGINAL_ALLELE", "M2P_PHASE_SOURCE") if name in vcf.header.info
+            name
+            for name in (
+                "M2P_SOURCE_ID",
+                "M2P_SOURCE_SAMPLE",
+                "M2P_INPUT_GT",
+                "M2P_INPUT_PS",
+                "M2P_ORIGINAL_ALLELE",
+                "M2P_PHASE_SOURCE",
+            )
+            if name in vcf.header.info
         }
         required = {"Consequence", "Feature", "Feature_type"}
         if not required.issubset(fields):
@@ -172,13 +179,29 @@ def read_annotated_variants(
                 ref=record.ref.upper(),
                 alt=record.alts[0].upper(),
                 origin=origin,
-                source_id=str(record.info.get("M2P_SOURCE_ID", record.id or ".")),
-                source_sample=str(record.info.get("M2P_SOURCE_SAMPLE", sample)),
+                source_id=(
+                    str(record.info.get("M2P_SOURCE_ID", record.id or "."))
+                    if "M2P_SOURCE_ID" in optional_info
+                    else (record.id or ".")
+                ),
+                source_sample=(
+                    str(record.info.get("M2P_SOURCE_SAMPLE", sample))
+                    if "M2P_SOURCE_SAMPLE" in optional_info
+                    else sample
+                ),
                 genotype=genotype,
                 phased=call.phased,
                 phase_set=str(call.get("PS")) if call.get("PS") is not None else None,
-                input_gt=str(record.info.get("M2P_INPUT_GT", "")) or None,
-                input_ps=str(record.info.get("M2P_INPUT_PS", "")) or None,
+                input_gt=(
+                    str(record.info.get("M2P_INPUT_GT", "")) or None
+                    if "M2P_INPUT_GT" in optional_info
+                    else None
+                ),
+                input_ps=(
+                    str(record.info.get("M2P_INPUT_PS", "")) or None
+                    if "M2P_INPUT_PS" in optional_info
+                    else None
+                ),
                 original_allele=(
                     str(record.info.get("M2P_ORIGINAL_ALLELE", "")) or None
                     if "M2P_ORIGINAL_ALLELE" in optional_info

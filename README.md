@@ -113,7 +113,9 @@ The exact command uses `bcftools norm -f ... -c e -m -any`. It does not use `-a`
 so MNVs and delins are not proactively decomposed. Exact duplicate records are
 merged while retaining every original ID. If the same allele is classified as both
 somatic and germline, it is rejected from both outputs as
-`classification_conflict`; independently overlapping records are also rejected.
+`classification_conflict`; incompatible overlapping records (such as homozygous
+or same-haplotype cis overlaps) are rejected, while compatible heterozygous trans
+or multiallelic overlaps are retained.
 Output VCFs are bgzip-compressed and receive `.tbi` indexes automatically.
 
 ### 3. `phase`
@@ -157,7 +159,9 @@ GTF during `build`.
 ### 5. `build`
 
 `--peptide-lengths` is required and has no default; `--phase-decisions` from
-`resolve-phase` may be supplied optionally:
+`resolve-phase` may be supplied optionally, and `--max-unknown-variants` (default
+`4`) / `--max-haplotype-combinations` (default `16`) bound unknown-phase haplotype
+enumeration within each local peptide window:
 
 ```bash
 mutation2peptide build \
@@ -166,6 +170,8 @@ mutation2peptide build \
   --gtf gencode.v50.annotation.gtf.gz \
   --peptide-lengths 8,9,10,11 \
   --phase-decisions phase_decisions.tsv \
+  --max-unknown-variants 4 \
+  --max-haplotype-combinations 16 \
   --output-dir results
 ```
 
@@ -294,12 +300,14 @@ relation. A header-only evidence TSV is a successful zero-pair run.
   homozygous or explicitly in-cis variants. `build` scopes phasing completeness
   and haplotype enumeration to each somatic variant's local peptide-affecting
   window (extending through readthrough for frameshift/stop-loss and coupling
-  upstream truncating/frameshift variants): when a local cluster has exactly two
-  heterozygous variants with unresolved mutual phase (unphased, across distinct
-  blocks, `UNKNOWN`, or `CONFLICT`), `build` enumerates both cis and trans
-  candidate haplotypes and labels them `AMBIGUOUS` (with `phase_ambiguous`
-  warnings); clusters with three or more unresolved heterozygous variants are
-  labeled `phase_incomplete`.
+  upstream truncating/frameshift variants): when a local cluster has multiple
+  unresolved phase components within `--max-unknown-variants` (default `4`) and
+  `--max-haplotype-combinations` (default `16`), `build` deterministically
+  enumerates candidate diploid haplotypes, labels them `AMBIGUOUS` (with
+  `phase_ambiguous` warnings), and merges equivalent enumerated protein results
+  with `merged_haplotypes` provenance (`merged_equivalent_haplotypes` warning);
+  clusters exceeding either limit fall back without exponential expansion and are
+  labeled `COMBINATORIAL_LIMIT`.
 - WT retains germline variants on the candidate haplotype and removes all somatic
   variants. MT adds the candidate's somatic combination to that WT background.
 - Variants are applied together in cDNA coordinates, supporting adjacent variants,
@@ -320,16 +328,25 @@ relation. A header-only evidence TSV is a successful zero-pair run.
   same-length WT window is extracted with local coordinate anchors; WT is empty
   when a purely novel region has no reliable anchor.
 - Identical peptide sequences from distinct transcripts, variant sets, haplotypes,
-  or positions remain separate.
+  or positions remain separate in `peptides.tsv` and are aggregated across sources
+  in `unique_peptides.tsv` and `peptide_sources.jsonl`.
 
 ## `build` Outputs
 
-- `peptides.tsv`: MT/WT peptides, positions, gene/transcript, constituent variants,
-  phase set/source, consequences, and warnings
+- `peptides.tsv`: per-source MT/WT peptides, positions, gene/transcript, constituent
+  variants, phase set/source, merged haplotypes, `in_same_wt_protein` repeat flag,
+  consequences, and warnings
 - `peptides.fasta`: separate MT records for every provenance, plus WT where
   available
+- `unique_peptides.tsv`: unique `mt_peptide` aggregation with source/candidate/
+  transcript counts and aggregated provenance
+- `peptide_sources.jsonl`: full lossless source records grouped per unique
+  `mt_peptide`
 - `proteins.fasta`: complete WT/MT proteins for every candidate
-- `candidates.jsonl`: full structured provenance for every candidate
+- `candidates.jsonl`: compact structured provenance for every candidate (including
+  transcript summary and run-length encoded `mt_to_wt_segments`)
+- `sequence_audit.jsonl`: sequence-operation-level provenance tracing
+  `phase decision -> transcript -> cDNA edit -> protein -> peptide`
 - `run.json`: input SHA-256 values, reference versions, tool versions, parameters,
   statistics, per-variant outcomes, and output inventory
 - `rejected.tsv`: per-record/per-transcript rejection reasons from `build`

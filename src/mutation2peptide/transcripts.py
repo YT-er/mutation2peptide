@@ -39,6 +39,50 @@ def _open_text(path: Path):
     return gzip.open(path, "rt") if path.suffix == ".gz" else path.open()
 
 
+def gtf_reference_metadata(gtf_path: str | Path) -> dict[str, object]:
+    path = Path(gtf_path)
+    header_lines: list[str] = []
+    with _open_text(path) as handle:
+        for _ in range(200):
+            line = handle.readline()
+            if not line or not line.startswith("#"):
+                break
+            header_lines.append(line)
+    header = "".join(header_lines)
+
+    assembly = "unknown"
+    for source in (header, path.name):
+        match = re.search(r"\b(GRCh3[78](?:\.p\d+)?)\b", source, re.I)
+        if match:
+            raw = match.group(1)
+            prefix = "GRCh38" if raw.lower().startswith("grch38") else "GRCh37"
+            suffix = raw[6:].lower()
+            assembly = f"{prefix}{suffix}"
+            break
+
+    gencode = "unknown"
+    for pattern, source in (
+        (r"version\s+(\d+)", header),
+        (r"(?:GENCODE|genebuild)[^\n]*?\bv?(\d+)\b", header),
+        (r"(?:^|[._-])v(\d+)(?:[._-]|$)", path.name),
+    ):
+        match = re.search(pattern, source, re.I)
+        if match:
+            gencode = f"v{match.group(1)}"
+            break
+
+    ensembl: int | None = None
+    ensembl_match = re.search(r"Ensembl\s+(\d+)", header, re.I)
+    if ensembl_match:
+        ensembl = int(ensembl_match.group(1))
+
+    return {
+        "assembly": assembly,
+        "gencode": gencode,
+        "ensembl": ensembl,
+    }
+
+
 def _attributes(text: str) -> dict[str, list[str]]:
     result: dict[str, list[str]] = {}
     for key, value in _ATTRIBUTE_RE.findall(text):

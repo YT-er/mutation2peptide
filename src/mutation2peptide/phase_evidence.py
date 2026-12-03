@@ -36,6 +36,9 @@ from .variants import (
 TILE_SIZE = 65_536
 MAX_CACHED_TILES = 256
 INDEL_FLANK = 10
+MAX_REPEAT_FLANK = 64
+MATE_TILE_SIZE = 8192
+MAX_CACHED_MATE_TILES = 128
 
 PAIR_FIELDS = (
     "pair_id",
@@ -256,6 +259,81 @@ class _VariantTileCache:
                 ):
                     return True
         return False
+
+
+class _MateTileCache:
+    def __init__(
+        self,
+        alignment_file: pysam.AlignmentFile,
+        alignment_contigs: dict[str, str],
+        alignment_lengths: dict[str, int],
+        max_tiles: int = MAX_CACHED_MATE_TILES,
+    ) -> None:
+        self.alignment_file = alignment_file
+        self.alignment_contigs = alignment_contigs
+        self.alignment_lengths = alignment_lengths
+        self.max_tiles = max_tiles
+        self.cache: OrderedDict[
+            tuple[str, int], dict[tuple[str, int, bool], list[pysam.AlignedSegment]]
+        ] = OrderedDict()
+
+    def _tile(
+        self, contig: str, tile_start: int
+    ) -> dict[tuple[str, int, bool], list[pysam.AlignedSegment]]:
+        key = (contig, tile_start)
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return self.cache[key]
+        index: dict[tuple[str, int, bool], list[pysam.AlignedSegment]] = {}
+        tile_end = min(tile_start + MATE_TILE_SIZE, self.alignment_lengths[contig])
+        if tile_start < tile_end:
+            for candidate in self.alignment_file.fetch(
+                self.alignment_contigs[contig],
+                tile_start,
+                tile_end,
+                multiple_iterators=True,
+            ):
+                if (
+                    candidate.reference_start is None
+                    or candidate.reference_start < tile_start
+                    or candidate.reference_start >= tile_end
+                    or candidate.query_name is None
+                ):
+                    continue
+                mate_key = (
+                    candidate.query_name,
+                    candidate.reference_start,
+                    candidate.is_read1,
+                )
+                index.setdefault(mate_key, []).append(candidate)
+        self.cache[key] = index
+        if len(self.cache) > self.max_tiles:
+            self.cache.popitem(last=False)
+        return index
+
+    def find_mate(
+        self, contig: str, read: pysam.AlignedSegment
+    ) -> pysam.AlignedSegment | None:
+        mate_start = read.next_reference_start
+        if mate_start < 0 or read.query_name is None:
+            return None
+        tile = self._tile(contig, mate_start // MATE_TILE_SIZE * MATE_TILE_SIZE)
+        candidates = tile.get((read.query_name, mate_start, not read.is_read1))
+        if not candidates:
+            return None
+        primary = [
+            cand
+            for cand in candidates
+            if not cand.is_secondary and not cand.is_supplementary and not cand.is_unmapped
+        ]
+        pool = primary or candidates
+        for cand in pool:
+            if (
+                cand.next_reference_start == read.reference_start
+                and cand.reference_id == read.reference_id
+            ):
+                return cand
+        return pool[0]
 
 
 def _validate_thresholds(
@@ -531,6 +609,47 @@ def _read_indel_events(
     return events
 
 
+def _indel_search_window(
+    read: pysam.AlignedSegment,
+    variant: EvidenceVariant,
+    reference_cache: _ReferenceTileCache,
+) -> tuple[int, int] | None:
+    if read.reference_start is None or read.reference_end is None:
+        return None
+    window_start = max(read.reference_start, variant.start - INDEL_FLANK)
+    window_end = min(read.reference_end, variant.end + INDEL_FLANK)
+    if window_start >= variant.start or window_end <= variant.end:
+        return None
+
+    left, right = matching_ends(variant.ref, variant.alt)
+    ref_end = len(variant.ref) - right if right else len(variant.ref)
+    alt_end = len(variant.alt) - right if right else len(variant.alt)
+    ref_event = variant.ref[left:ref_end]
+    alt_event = variant.alt[left:alt_end]
+    if bool(ref_event) != bool(alt_event):
+        unit = ref_event or alt_event
+        unit_len = len(unit)
+        max_start = max(read.reference_start, variant.start - MAX_REPEAT_FLANK)
+        max_end = min(read.reference_end, variant.end + MAX_REPEAT_FLANK)
+        if max_start < max_end:
+            region = reference_cache.fetch(variant.contig, max_start, max_end)
+            left_pos = variant.start + left
+            while (
+                left_pos - unit_len >= max_start
+                and region[left_pos - unit_len - max_start : left_pos - max_start] == unit
+            ):
+                left_pos -= unit_len
+            right_pos = variant.end - right
+            while (
+                right_pos + unit_len <= max_end
+                and region[right_pos - max_start : right_pos + unit_len - max_start] == unit
+            ):
+                right_pos += unit_len
+            window_start = min(window_start, max(read.reference_start, left_pos - 1))
+            window_end = max(window_end, min(read.reference_end, right_pos + 1))
+    return window_start, window_end
+
+
 def _shifted_indel_call(
     read: pysam.AlignedSegment,
     variant: EvidenceVariant,
@@ -539,7 +658,7 @@ def _shifted_indel_call(
     window_start: int,
     window_end: int,
     min_base_quality: int,
-) -> AlleleCall | None:
+) -> AlleleObservation | None:
     left, right = matching_ends(variant.ref, variant.alt)
     ref_end = len(variant.ref) - right if right else len(variant.ref)
     alt_end = len(variant.alt) - right if right else len(variant.alt)
@@ -577,21 +696,31 @@ def _shifted_indel_call(
             anchored = window_start < event_start < window_end
         if event_haplotype == alternate_haplotype:
             if not anchored:
-                return AlleleCall.NO_CALL
+                return AlleleObservation(AlleleCall.NO_CALL, "missing_flank_anchor")
             event_span_start = event_start - 1 if kind == "insertion" else event_start
             span_start = min(variant.start, event_span_start)
             span_end = max(variant.end, event_end)
-            span_reconstructed, _ = _reconstruct_interval(
+            span_reconstructed, span_reason = _reconstruct_interval(
                 read, span_start, span_end, min_base_quality
             )
+            if span_reconstructed is None:
+                return AlleleObservation(AlleleCall.NO_CALL, span_reason)
             expected_span_alt = (
                 reference_haplotype[span_start - window_start : variant.start - window_start]
                 + variant.alt
                 + reference_haplotype[variant.end - window_start : span_end - window_start]
             )
-            if span_reconstructed is None or span_reconstructed.sequence != expected_span_alt:
-                continue
-            return AlleleCall.ALT
+            if span_reconstructed.sequence != expected_span_alt:
+                return AlleleObservation(
+                    AlleleCall.OTHER,
+                    "non_ref_non_alt_haplotype",
+                    span_reconstructed.min_base_quality,
+                )
+            return AlleleObservation(
+                AlleleCall.ALT,
+                "equivalent_shifted_indel",
+                span_reconstructed.min_base_quality,
+            )
     return None
 
 
@@ -618,17 +747,20 @@ def _call_allele(
             reason = "non_ref_non_alt_sequence"
         return AlleleObservation(call, reason, reconstructed.min_base_quality)
 
-    if read.reference_start is None or read.reference_end is None:
-        return AlleleObservation(AlleleCall.NO_CALL, "incomplete_coverage")
-    window_start = max(read.reference_start, variant.start - INDEL_FLANK)
-    window_end = min(read.reference_end, variant.end + INDEL_FLANK)
-    if window_start >= variant.start or window_end <= variant.end:
+    window = _indel_search_window(read, variant, reference_cache)
+    if window is None:
         return AlleleObservation(AlleleCall.NO_CALL, "missing_flank_anchor")
-    window_reconstructed, reason = _reconstruct_interval(
-        read, window_start, window_end, min_base_quality
+    window_start, window_end = window
+    target_reconstructed, reason = _reconstruct_interval(
+        read, variant.start, variant.end, min_base_quality
     )
-    if window_reconstructed is None:
+    if target_reconstructed is None:
         return AlleleObservation(AlleleCall.NO_CALL, reason)
+    if target_reconstructed.sequence == variant.alt:
+        return AlleleObservation(
+            AlleleCall.ALT, "", target_reconstructed.min_base_quality
+        )
+
     reference_haplotype = reference_cache.fetch(variant.contig, window_start, window_end)
     offset_start = variant.start - window_start
     offset_end = variant.end - window_start
@@ -637,36 +769,26 @@ def _call_allele(
         + variant.alt
         + reference_haplotype[offset_end:]
     )
-    target_reconstructed, reason = _reconstruct_interval(
-        read, variant.start, variant.end, min_base_quality
+    shifted_observation = _shifted_indel_call(
+        read,
+        variant,
+        reference_haplotype,
+        alternate_haplotype,
+        window_start,
+        window_end,
+        min_base_quality,
     )
-    if target_reconstructed is None:
-        return AlleleObservation(AlleleCall.NO_CALL, reason)
-    if target_reconstructed.sequence == variant.alt:
-        call = AlleleCall.ALT
-        reason = ""
-    else:
-        shifted_call = _shifted_indel_call(
-            read,
-            variant,
-            reference_haplotype,
-            alternate_haplotype,
-            window_start,
-            window_end,
-            min_base_quality,
+    if shifted_observation is not None:
+        return shifted_observation
+    if target_reconstructed.sequence == variant.ref:
+        return AlleleObservation(
+            AlleleCall.REF, "", target_reconstructed.min_base_quality
         )
-        if shifted_call is AlleleCall.NO_CALL:
-            return AlleleObservation(AlleleCall.NO_CALL, "missing_flank_anchor")
-        if shifted_call is AlleleCall.ALT:
-            call = AlleleCall.ALT
-            reason = "equivalent_shifted_indel"
-        elif target_reconstructed.sequence == variant.ref:
-            call = AlleleCall.REF
-            reason = ""
-        else:
-            call = AlleleCall.OTHER
-            reason = "non_ref_non_alt_haplotype"
-    return AlleleObservation(call, reason, window_reconstructed.min_base_quality)
+    return AlleleObservation(
+        AlleleCall.OTHER,
+        "non_ref_non_alt_haplotype",
+        target_reconstructed.min_base_quality,
+    )
 
 
 def _merge_observations(observations: list[AlleleObservation]) -> AlleleObservation:
@@ -979,6 +1101,7 @@ def generate_phase_evidence(
                 )
 
             variant_cache = _VariantTileCache(phased_vcf, sample, vcf_contigs)
+            mate_cache = _MateTileCache(alignment_file, alignment_contigs, alignment_lengths)
             try:
                 current_contig: str | None = None
                 processed: set[tuple[str, str, str]] = set()
@@ -1044,9 +1167,8 @@ def generate_phase_evidence(
                                 if not (read_has_multiple or mate_has_other):
                                     filter_counts["mate_skipped_no_second_variant"] += 1
                                 else:
-                                    try:
-                                        mate = alignment_file.mate(read)
-                                    except (OSError, ValueError):
+                                    mate = mate_cache.find_mate(anchor.contig, read)
+                                    if mate is None:
                                         filter_counts["mate_not_found"] += 1
                                     else:
                                         mates_retrieved += 1

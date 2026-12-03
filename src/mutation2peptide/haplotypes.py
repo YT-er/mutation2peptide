@@ -5,7 +5,7 @@ import hashlib
 import re
 from collections import deque
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 
 from .models import PhaseStatus, Variant, VariantOrigin
@@ -14,6 +14,8 @@ from .phase_resolution import DECISION_FIELDS, decide_phase
 from .variants import canonical_contig, variant_sort_key
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+DEFAULT_MAX_UNKNOWN_VARIANTS = 4
+DEFAULT_MAX_HAPLOTYPE_COMBINATIONS = 16
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,16 @@ class HaplotypeGroup:
     phase_status: PhaseStatus
     warnings: tuple[str, ...] = ()
     phase_decision_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class HaplotypePlan:
+    groups: list[HaplotypeGroup]
+    heterozygous_variant_count: int
+    phase_component_count: int
+    enumerated: bool
+    combinatorial_limit_exceeded: bool
+    haplotype_combinations_required: int
 
 
 def _variant_full_key(variant: Variant) -> str:
@@ -288,94 +300,7 @@ def load_phase_decisions(
     )
 
 
-def _enumerate_two_unresolved_heterozygous(
-    pair_variants: list[Variant],
-    homozygous_somatic: list[Variant],
-    homozygous_germline: list[Variant],
-    seed_somatic: list[Variant],
-    effective_seed_keys: set[str],
-    *,
-    conflicted: bool,
-    decision_ids: tuple[str, ...],
-) -> list[HaplotypeGroup]:
-    first, second = pair_variants
-    hypotheses = (
-        ("ambiguous:cis:hap1", [first, second]),
-        ("ambiguous:cis:hap2", []),
-        ("ambiguous:trans:hap1", [first]),
-        ("ambiguous:trans:hap2", [second]),
-    )
-    warnings = ("phase_ambiguous", "phase_conflict") if conflicted else ("phase_ambiguous",)
-    has_het_somatic_seed = any(
-        variant.origin is VariantOrigin.SOMATIC and variant.key in effective_seed_keys
-        for variant in pair_variants
-    )
-    groups: list[HaplotypeGroup] = []
-    if has_het_somatic_seed:
-        for label, side in hypotheses:
-            if not any(
-                variant.origin is VariantOrigin.SOMATIC
-                and variant.key in effective_seed_keys
-                for variant in side
-            ):
-                continue
-            selected_somatic = sorted(
-                {
-                    *homozygous_somatic,
-                    *[
-                        variant
-                        for variant in side
-                        if variant.origin is VariantOrigin.SOMATIC
-                    ],
-                },
-                key=variant_sort_key,
-            )
-            selected_germline = sorted(
-                {
-                    *homozygous_germline,
-                    *[
-                        variant
-                        for variant in side
-                        if variant.origin is VariantOrigin.GERMLINE
-                    ],
-                },
-                key=variant_sort_key,
-            )
-            groups.append(
-                HaplotypeGroup(
-                    haplotype=label,
-                    phase_set=None,
-                    somatic_variants=selected_somatic,
-                    germline_variants=selected_germline,
-                    phase_status=PhaseStatus.AMBIGUOUS,
-                    warnings=warnings,
-                    phase_decision_ids=decision_ids,
-                )
-            )
-    elif any(variant.is_homozygous_alt for variant in seed_somatic):
-        for label, side in hypotheses:
-            selected_germline = sorted(
-                {
-                    *homozygous_germline,
-                    *[
-                        variant
-                        for variant in side
-                        if variant.origin is VariantOrigin.GERMLINE
-                    ],
-                },
-                key=variant_sort_key,
-            )
-            groups.append(
-                HaplotypeGroup(
-                    haplotype=label,
-                    phase_set=None,
-                    somatic_variants=list(homozygous_somatic),
-                    germline_variants=selected_germline,
-                    phase_status=PhaseStatus.AMBIGUOUS,
-                    warnings=warnings,
-                    phase_decision_ids=decision_ids,
-                )
-            )
+def _sort_groups(groups: list[HaplotypeGroup]) -> list[HaplotypeGroup]:
     groups.sort(
         key=lambda group: (
             group.haplotype,
@@ -387,112 +312,174 @@ def _enumerate_two_unresolved_heterozygous(
     return groups
 
 
-def _group_vcf_only(
-    somatic: list[Variant],
-    germline: list[Variant],
-    seed_keys: set[str],
-) -> list[HaplotypeGroup]:
-    seed_somatic = [variant for variant in somatic if variant.key in seed_keys]
-    homozygous = sorted(
-        [variant for variant in somatic if variant.is_homozygous_alt], key=variant_sort_key
+def _side_has_somatic_seed(
+    side: set[str],
+    het_by_fk: dict[str, Variant],
+    effective_seed_keys: set[str],
+) -> bool:
+    return any(
+        het_by_fk[fk].origin is VariantOrigin.SOMATIC
+        and het_by_fk[fk].key in effective_seed_keys
+        for fk in side
     )
-    all_heterozygous = sorted(
-        [variant for variant in [*somatic, *germline] if variant.is_heterozygous],
+
+
+def _group_from_selected_fks(
+    haplotype: str,
+    phase_set: str | None,
+    selected_fks: set[str],
+    het_by_fk: dict[str, Variant],
+    homozygous_somatic: list[Variant],
+    homozygous_germline: list[Variant],
+    phase_status: PhaseStatus,
+    warnings: tuple[str, ...],
+    phase_decision_ids: tuple[str, ...],
+    *,
+    include_het_somatic: bool = True,
+) -> HaplotypeGroup:
+    side_variants = [het_by_fk[fk] for fk in selected_fks]
+    selected_somatic = (
+        sorted(
+            {
+                *homozygous_somatic,
+                *[
+                    variant
+                    for variant in side_variants
+                    if variant.origin is VariantOrigin.SOMATIC
+                ],
+            },
+            key=variant_sort_key,
+        )
+        if include_het_somatic
+        else list(homozygous_somatic)
+    )
+    selected_germline = sorted(
+        {
+            *homozygous_germline,
+            *[
+                variant
+                for variant in side_variants
+                if variant.origin is VariantOrigin.GERMLINE
+            ],
+        },
         key=variant_sort_key,
     )
-    if len(all_heterozygous) == 2:
-        relation = vcf_relation(
-            _as_phased_variant(all_heterozygous[0]),
-            _as_phased_variant(all_heterozygous[1]),
-        )
-        if relation == "unknown":
-            homozygous_germline = sorted(
-                [variant for variant in germline if variant.is_homozygous_alt],
-                key=variant_sort_key,
-            )
-            return _enumerate_two_unresolved_heterozygous(
-                all_heterozygous,
-                homozygous,
-                homozygous_germline,
-                seed_somatic,
-                seed_keys,
-                conflicted=False,
-                decision_ids=(),
-            )
-    heterozygous_seeds = [variant for variant in seed_somatic if not variant.is_homozygous_alt]
-    seeds: dict[tuple[str, str | None, int | None], list[Variant]] = {}
-    for variant in heterozygous_seeds:
-        if variant.phased and variant.phase_set is not None and variant.alt_haplotypes:
-            for haplotype in variant.alt_haplotypes:
-                key = (f"hap{haplotype + 1}", variant.phase_set, haplotype)
-                seeds.setdefault(key, []).append(variant)
-        else:
-            key = (f"unknown:{variant.key}", None, None)
-            seeds[key] = [variant]
-    if not seeds and any(variant.is_homozygous_alt for variant in seed_somatic):
-        phased_context = [
-            variant
-            for variant in [*somatic, *germline]
-            if variant.is_heterozygous and variant.phased and variant.phase_set is not None
-        ]
-        for phase_set in sorted({variant.phase_set for variant in phased_context}):
-            ploidy = max(
-                len(variant.genotype)
-                for variant in phased_context
-                if variant.phase_set == phase_set
-            )
-            for haplotype in range(ploidy):
-                seeds[(f"hap{haplotype + 1}", phase_set, haplotype)] = []
-        if not seeds:
-            seeds[("all", None, None)] = []
+    return HaplotypeGroup(
+        haplotype=haplotype,
+        phase_set=phase_set,
+        somatic_variants=selected_somatic,
+        germline_variants=selected_germline,
+        phase_status=phase_status,
+        warnings=warnings,
+        phase_decision_ids=phase_decision_ids,
+    )
 
+
+def _required_haplotype_combinations(
+    resolved_components: list[tuple[set[str], set[str], set[str], set[str], bool]],
+    het_by_fk: dict[str, Variant],
+    effective_seed_keys: set[str],
+    has_het_somatic_seed: bool,
+    has_hom_somatic_seed: bool,
+) -> int:
+    component_count = len(resolved_components)
+    if component_count == 0:
+        return 1 if has_hom_somatic_seed else 0
+    if not has_het_somatic_seed:
+        return (1 << component_count) if has_hom_somatic_seed else 0
+    empty_components = 0
+    for side_0, side_1, _, _, _ in resolved_components:
+        has_0 = _side_has_somatic_seed(side_0, het_by_fk, effective_seed_keys)
+        has_1 = _side_has_somatic_seed(side_1, het_by_fk, effective_seed_keys)
+        if has_0 and has_1:
+            return 1 << component_count
+        if not has_0 and not has_1:
+            empty_components += 1
+    return (1 << component_count) - (1 << empty_components)
+
+
+def _has_overlapping_variants(variants: list[Variant]) -> bool:
+    if len(variants) < 2:
+        return False
+    ordered = sorted(variants, key=lambda item: (item.contig, item.start, item.end))
+    for first, second in zip(ordered, ordered[1:], strict=False):
+        if first.contig == second.contig and first.interval.overlaps(second.interval):
+            return True
+    return False
+
+
+def _enumerate_component_combinations(
+    resolved_components: list[tuple[set[str], set[str], set[str], set[str], bool]],
+    het_by_fk: dict[str, Variant],
+    homozygous_somatic: list[Variant],
+    homozygous_germline: list[Variant],
+    effective_seed_keys: set[str],
+    has_het_somatic_seed: bool,
+    has_hom_somatic_seed: bool,
+    *,
+    conflicted: bool,
+    decision_ids: tuple[str, ...],
+) -> list[HaplotypeGroup]:
+    if not has_het_somatic_seed and not has_hom_somatic_seed:
+        return []
+    component_count = len(resolved_components)
+    base_warnings = ("phase_ambiguous", "phase_conflict") if conflicted else ("phase_ambiguous",)
     groups: list[HaplotypeGroup] = []
-    for (haplotype_label, phase_set, haplotype), seed_variants in sorted(seeds.items()):
-        selected_somatic = sorted({*homozygous, *seed_variants}, key=variant_sort_key)
-        selected_germline = [variant for variant in germline if variant.is_homozygous_alt]
-        if phase_set is not None and haplotype is not None:
-            selected_somatic.extend(
-                variant
-                for variant in somatic
-                if not variant.is_homozygous_alt
-                and variant.phased
-                and variant.phase_set == phase_set
-                and haplotype in variant.alt_haplotypes
-            )
-            selected_germline.extend(
-                variant
-                for variant in germline
-                if variant.phased
-                and variant.phase_set == phase_set
-                and haplotype in variant.alt_haplotypes
-            )
-        selected_somatic = sorted(set(selected_somatic), key=variant_sort_key)
-        selected_germline = sorted(set(selected_germline), key=variant_sort_key)
-        selected = set(selected_somatic).union(selected_germline)
-        incomplete = False
-        for other in all_heterozygous:
-            if other in selected:
+    skipped_overlap = False
+    for tail in product((0, 1), repeat=component_count - 1):
+        bits = (0, *tail)
+        if component_count == 2:
+            prefix = "ambiguous:cis" if bits == (0, 0) else "ambiguous:trans"
+        else:
+            config = "".join(str(bit) for bit in bits)
+            prefix = f"ambiguous:cfg{config}"
+        hap1_fks: set[str] = set()
+        hap2_fks: set[str] = set()
+        for (side_0, side_1, _, _, _), bit in zip(resolved_components, bits, strict=True):
+            if bit == 0:
+                hap1_fks.update(side_0)
+                hap2_fks.update(side_1)
+            else:
+                hap1_fks.update(side_1)
+                hap2_fks.update(side_0)
+        for label, side_fks in ((f"{prefix}:hap1", hap1_fks), (f"{prefix}:hap2", hap2_fks)):
+            if has_het_somatic_seed and not _side_has_somatic_seed(
+                side_fks, het_by_fk, effective_seed_keys
+            ):
                 continue
-            explicitly_trans = (
-                phase_set is not None
-                and haplotype is not None
-                and other.phased
-                and other.phase_set == phase_set
-                and haplotype not in other.alt_haplotypes
+            candidate_group = _group_from_selected_fks(
+                haplotype=label,
+                phase_set=None,
+                selected_fks=side_fks,
+                het_by_fk=het_by_fk,
+                homozygous_somatic=homozygous_somatic,
+                homozygous_germline=homozygous_germline,
+                phase_status=PhaseStatus.AMBIGUOUS,
+                warnings=base_warnings,
+                phase_decision_ids=decision_ids,
+                include_het_somatic=has_het_somatic_seed,
             )
-            if not explicitly_trans:
-                incomplete = True
-                break
-        groups.append(
+            if _has_overlapping_variants(
+                [*candidate_group.somatic_variants, *candidate_group.germline_variants]
+            ):
+                skipped_overlap = True
+                continue
+            groups.append(candidate_group)
+    if skipped_overlap and groups:
+        overlap_warnings = (*base_warnings, "overlapping_alleles_trans_only")
+        groups = [
             HaplotypeGroup(
-                haplotype=haplotype_label,
-                phase_set=phase_set,
-                somatic_variants=selected_somatic,
-                germline_variants=selected_germline,
-                phase_status=PhaseStatus.INCOMPLETE if incomplete else PhaseStatus.COMPLETE,
+                haplotype=group.haplotype,
+                phase_set=group.phase_set,
+                somatic_variants=group.somatic_variants,
+                germline_variants=group.germline_variants,
+                phase_status=group.phase_status,
+                warnings=overlap_warnings,
+                phase_decision_ids=group.phase_decision_ids,
             )
-        )
-    return groups
+            for group in groups
+        ]
+    return _sort_groups(groups)
 
 
 def _build_adj(
@@ -613,37 +600,176 @@ def _label_component(
     )
 
 
-def group_candidate_haplotypes(
-    somatic: list[Variant],
-    germline: list[Variant],
-    seed_keys: set[str] | None = None,
-    decisions: PhaseDecisionSet | None = None,
+def _emit_component_groups(
+    resolved_components: list[tuple[set[str], set[str], set[str], set[str], bool]],
+    het_variants: list[Variant],
+    het_by_fk: dict[str, Variant],
+    homozygous_somatic: list[Variant],
+    homozygous_germline: list[Variant],
+    local_decisions: dict[frozenset[str], PhaseDecision],
+    conflict_pairs: set[frozenset[str]],
+    effective_seed_keys: set[str],
+    has_het_somatic_seed: bool,
+    has_hom_somatic_seed: bool,
+    *,
+    status_override: PhaseStatus | None = None,
+    extra_warning: str | None = None,
 ) -> list[HaplotypeGroup]:
-    """Group transcript somatic/germline variants into candidate haplotypes."""
+    groups: list[HaplotypeGroup] = []
+    if has_het_somatic_seed:
+        for side_0, side_1, comp_nodes, scope_nodes, conflicted in resolved_components:
+            label_0, label_1, group_ps, side_0, side_1 = _label_component(
+                side_0, side_1, comp_nodes, conflicted, het_by_fk
+            )
+            decision_ids = tuple(
+                sorted(
+                    {
+                        decision.decision_id
+                        for decision in local_decisions.values()
+                        if decision.pair_key & scope_nodes
+                    }
+                )
+            )
+            warnings = tuple(
+                dict.fromkeys(
+                    [
+                        *((extra_warning,) if extra_warning else ()),
+                        *(("phase_conflict",) if conflicted else ()),
+                    ]
+                )
+            )
+            status = (
+                status_override
+                if status_override is not None
+                else (
+                    PhaseStatus.INCOMPLETE
+                    if conflicted or len(comp_nodes) < len(het_by_fk)
+                    else PhaseStatus.COMPLETE
+                )
+            )
+            for label, side in ((label_0, side_0), (label_1, side_1)):
+                if not _side_has_somatic_seed(side, het_by_fk, effective_seed_keys):
+                    continue
+                groups.append(
+                    _group_from_selected_fks(
+                        haplotype=label,
+                        phase_set=group_ps,
+                        selected_fks=side,
+                        het_by_fk=het_by_fk,
+                        homozygous_somatic=homozygous_somatic,
+                        homozygous_germline=homozygous_germline,
+                        phase_status=status,
+                        warnings=warnings,
+                        phase_decision_ids=decision_ids,
+                    )
+                )
+    elif has_hom_somatic_seed:
+        for side_0, side_1, comp_nodes, scope_nodes, conflicted in resolved_components:
+            label_0, label_1, group_ps, side_0, side_1 = _label_component(
+                side_0, side_1, comp_nodes, conflicted, het_by_fk
+            )
+            if not (len(comp_nodes) >= 2 or (not conflicted and group_ps is not None)):
+                continue
+            decision_ids = tuple(
+                sorted(
+                    {
+                        decision.decision_id
+                        for decision in local_decisions.values()
+                        if decision.pair_key & scope_nodes
+                    }
+                )
+            )
+            warnings = tuple(
+                dict.fromkeys(
+                    [
+                        *((extra_warning,) if extra_warning else ()),
+                        *(("phase_conflict",) if conflicted else ()),
+                    ]
+                )
+            )
+            status = (
+                status_override
+                if status_override is not None
+                else (
+                    PhaseStatus.INCOMPLETE
+                    if conflicted or len(comp_nodes) < len(het_by_fk)
+                    else PhaseStatus.COMPLETE
+                )
+            )
+            for label, side in ((label_0, side_0), (label_1, side_1)):
+                groups.append(
+                    _group_from_selected_fks(
+                        haplotype=label,
+                        phase_set=group_ps,
+                        selected_fks=side,
+                        het_by_fk=het_by_fk,
+                        homozygous_somatic=homozygous_somatic,
+                        homozygous_germline=homozygous_germline,
+                        phase_status=status,
+                        warnings=warnings,
+                        phase_decision_ids=decision_ids,
+                        include_het_somatic=False,
+                    )
+                )
+        if not groups:
+            decision_ids = tuple(
+                sorted({decision.decision_id for decision in local_decisions.values()})
+            )
+            warnings = tuple(
+                dict.fromkeys(
+                    [
+                        *((extra_warning,) if extra_warning else ()),
+                        *(("phase_conflict",) if conflict_pairs else ()),
+                    ]
+                )
+            )
+            status = (
+                status_override
+                if status_override is not None
+                else (PhaseStatus.INCOMPLETE if het_variants else PhaseStatus.COMPLETE)
+            )
+            groups.append(
+                HaplotypeGroup(
+                    haplotype="all",
+                    phase_set=None,
+                    somatic_variants=list(homozygous_somatic),
+                    germline_variants=list(homozygous_germline),
+                    phase_status=status,
+                    warnings=warnings,
+                    phase_decision_ids=decision_ids,
+                )
+            )
+    return _sort_groups(groups)
 
-    effective_seed_keys = seed_keys if seed_keys is not None else {v.key for v in somatic}
-    if decisions is None:
-        return _group_vcf_only(somatic, germline, effective_seed_keys)
 
-    seed_somatic = [variant for variant in somatic if variant.key in effective_seed_keys]
-    homozygous_somatic = sorted(
-        [variant for variant in somatic if variant.is_homozygous_alt], key=variant_sort_key
-    )
-    homozygous_germline = sorted(
-        [variant for variant in germline if variant.is_homozygous_alt], key=variant_sort_key
-    )
+def resolve_phase_components(
+    variants: list[Variant],
+    decisions: PhaseDecisionSet | None = None,
+) -> tuple[
+    list[Variant],
+    dict[str, Variant],
+    list[tuple[set[str], set[str], set[str], set[str], bool]],
+    dict[frozenset[str], PhaseDecision],
+    set[frozenset[str]],
+]:
+    """Resolve heterozygous variants into phased two-sided components across VCF and decisions."""
+
     het_variants = sorted(
-        [variant for variant in [*somatic, *germline] if variant.is_heterozygous],
+        [variant for variant in variants if variant.is_heterozygous],
         key=variant_sort_key,
     )
     het_by_fk = {_variant_full_key(variant): variant for variant in het_variants}
     ordered_het_fks = list(het_by_fk)
 
-    local_decisions = {
-        pair_key: decision
-        for pair_key, decision in decisions.decisions_by_pair.items()
-        if pair_key.issubset(het_by_fk)
-    }
+    local_decisions = (
+        {
+            pair_key: decision
+            for pair_key, decision in decisions.decisions_by_pair.items()
+            if pair_key.issubset(het_by_fk)
+        }
+        if decisions is not None
+        else {}
+    )
     conflict_pairs = {
         pair_key
         for pair_key, decision in local_decisions.items()
@@ -693,158 +819,147 @@ def group_candidate_haplotypes(
                 for node in [fk for fk in ordered_het_fks if fk in sub]:
                     resolved_components.append(({node}, set(), {node}, sub, True))
 
-    if len(het_variants) == 2 and len(resolved_components) == 2:
-        conflicted = any(component[4] for component in resolved_components)
-        decision_ids = tuple(
-            sorted({decision.decision_id for decision in local_decisions.values()})
-        )
-        return _enumerate_two_unresolved_heterozygous(
-            het_variants,
-            homozygous_somatic,
-            homozygous_germline,
-            seed_somatic,
-            effective_seed_keys,
-            conflicted=conflicted,
-            decision_ids=decision_ids,
-        )
+    resolved_components.sort(key=lambda item: sort_fk(min(item[2], key=sort_fk)))
+    return het_variants, het_by_fk, resolved_components, local_decisions, conflict_pairs
+
+
+def plan_candidate_haplotypes(
+    somatic: list[Variant],
+    germline: list[Variant],
+    seed_keys: set[str] | None = None,
+    decisions: PhaseDecisionSet | None = None,
+    *,
+    max_unknown_variants: int = DEFAULT_MAX_UNKNOWN_VARIANTS,
+    max_haplotype_combinations: int = DEFAULT_MAX_HAPLOTYPE_COMBINATIONS,
+) -> HaplotypePlan:
+    """Plan deterministic candidate haplotypes with bounded unknown-phase enumeration."""
+
+    if max_unknown_variants < 0:
+        raise ValueError("max_unknown_variants must be >= 0")
+    if max_haplotype_combinations < 1:
+        raise ValueError("max_haplotype_combinations must be >= 1")
+
+    effective_seed_keys = seed_keys if seed_keys is not None else {v.key for v in somatic}
+    seed_somatic = [variant for variant in somatic if variant.key in effective_seed_keys]
+    homozygous_somatic = sorted(
+        [variant for variant in somatic if variant.is_homozygous_alt], key=variant_sort_key
+    )
+    homozygous_germline = sorted(
+        [variant for variant in germline if variant.is_homozygous_alt], key=variant_sort_key
+    )
+    (
+        het_variants,
+        het_by_fk,
+        resolved_components,
+        local_decisions,
+        conflict_pairs,
+    ) = resolve_phase_components([*somatic, *germline], decisions)
 
     has_het_somatic_seed = any(
         variant.origin is VariantOrigin.SOMATIC and variant.key in effective_seed_keys
         for variant in het_variants
     )
-    groups: list[HaplotypeGroup] = []
+    has_hom_somatic_seed = any(variant.is_homozygous_alt for variant in seed_somatic)
+    component_count = len(resolved_components)
 
-    if has_het_somatic_seed:
-        for side_0, side_1, comp_nodes, scope_nodes, conflicted in resolved_components:
-            label_0, label_1, group_ps, side_0, side_1 = _label_component(
-                side_0, side_1, comp_nodes, conflicted, het_by_fk
-            )
-            decision_ids = tuple(
-                sorted(
-                    {
-                        decision.decision_id
-                        for decision in local_decisions.values()
-                        if decision.pair_key & scope_nodes
-                    }
-                )
-            )
-            warnings = ("phase_conflict",) if conflicted else ()
-            status = (
-                PhaseStatus.INCOMPLETE
-                if conflicted or len(comp_nodes) < len(het_by_fk)
-                else PhaseStatus.COMPLETE
-            )
-            for label, side in ((label_0, side_0), (label_1, side_1)):
-                side_variants = [het_by_fk[fk] for fk in side]
-                if not any(
-                    variant.origin is VariantOrigin.SOMATIC
-                    and variant.key in effective_seed_keys
-                    for variant in side_variants
-                ):
-                    continue
-                selected_somatic = sorted(
-                    {
-                        *homozygous_somatic,
-                        *[
-                            variant
-                            for variant in side_variants
-                            if variant.origin is VariantOrigin.SOMATIC
-                        ],
-                    },
-                    key=variant_sort_key,
-                )
-                selected_germline = sorted(
-                    {
-                        *homozygous_germline,
-                        *[
-                            variant
-                            for variant in side_variants
-                            if variant.origin is VariantOrigin.GERMLINE
-                        ],
-                    },
-                    key=variant_sort_key,
-                )
-                groups.append(
-                    HaplotypeGroup(
-                        haplotype=label,
-                        phase_set=group_ps,
-                        somatic_variants=selected_somatic,
-                        germline_variants=selected_germline,
-                        phase_status=status,
-                        warnings=warnings,
-                        phase_decision_ids=decision_ids,
-                    )
-                )
-    elif any(variant.is_homozygous_alt for variant in seed_somatic):
-        for side_0, side_1, comp_nodes, scope_nodes, conflicted in resolved_components:
-            label_0, label_1, group_ps, side_0, side_1 = _label_component(
-                side_0, side_1, comp_nodes, conflicted, het_by_fk
-            )
-            if not (len(comp_nodes) >= 2 or (not conflicted and group_ps is not None)):
-                continue
-            decision_ids = tuple(
-                sorted(
-                    {
-                        decision.decision_id
-                        for decision in local_decisions.values()
-                        if decision.pair_key & scope_nodes
-                    }
-                )
-            )
-            warnings = ("phase_conflict",) if conflicted else ()
-            status = (
-                PhaseStatus.INCOMPLETE
-                if conflicted or len(comp_nodes) < len(het_by_fk)
-                else PhaseStatus.COMPLETE
-            )
-            for label, side in ((label_0, side_0), (label_1, side_1)):
-                side_variants = [het_by_fk[fk] for fk in side]
-                selected_germline = sorted(
-                    {
-                        *homozygous_germline,
-                        *[
-                            variant
-                            for variant in side_variants
-                            if variant.origin is VariantOrigin.GERMLINE
-                        ],
-                    },
-                    key=variant_sort_key,
-                )
-                groups.append(
-                    HaplotypeGroup(
-                        haplotype=label,
-                        phase_set=group_ps,
-                        somatic_variants=list(homozygous_somatic),
-                        germline_variants=selected_germline,
-                        phase_status=status,
-                        warnings=warnings,
-                        phase_decision_ids=decision_ids,
-                    )
-                )
-        if not groups:
+    if component_count >= 2:
+        required_combinations = _required_haplotype_combinations(
+            resolved_components,
+            het_by_fk,
+            effective_seed_keys,
+            has_het_somatic_seed,
+            has_hom_somatic_seed,
+        )
+        within_bounds = (
+            len(het_variants) <= max_unknown_variants
+            and required_combinations <= max_haplotype_combinations
+        )
+        if within_bounds:
+            conflicted = any(component[4] for component in resolved_components)
             decision_ids = tuple(
                 sorted({decision.decision_id for decision in local_decisions.values()})
             )
-            warnings = ("phase_conflict",) if conflict_pairs else ()
-            status = PhaseStatus.INCOMPLETE if het_variants else PhaseStatus.COMPLETE
-            groups.append(
-                HaplotypeGroup(
-                    haplotype="all",
-                    phase_set=None,
-                    somatic_variants=list(homozygous_somatic),
-                    germline_variants=list(homozygous_germline),
-                    phase_status=status,
-                    warnings=warnings,
-                    phase_decision_ids=decision_ids,
-                )
+            groups = _enumerate_component_combinations(
+                resolved_components,
+                het_by_fk,
+                homozygous_somatic,
+                homozygous_germline,
+                effective_seed_keys,
+                has_het_somatic_seed,
+                has_hom_somatic_seed,
+                conflicted=conflicted,
+                decision_ids=decision_ids,
+            )
+            return HaplotypePlan(
+                groups=groups,
+                heterozygous_variant_count=len(het_variants),
+                phase_component_count=component_count,
+                enumerated=True,
+                combinatorial_limit_exceeded=False,
+                haplotype_combinations_required=required_combinations,
             )
 
-    groups.sort(
-        key=lambda group: (
-            group.haplotype,
-            group.phase_set or "",
-            tuple(variant.key for variant in group.somatic_variants),
-            tuple(variant.key for variant in group.germline_variants),
+        groups = _emit_component_groups(
+            resolved_components,
+            het_variants,
+            het_by_fk,
+            homozygous_somatic,
+            homozygous_germline,
+            local_decisions,
+            conflict_pairs,
+            effective_seed_keys,
+            has_het_somatic_seed,
+            has_hom_somatic_seed,
+            status_override=PhaseStatus.COMBINATORIAL_LIMIT,
+            extra_warning="COMBINATORIAL_LIMIT",
         )
+        return HaplotypePlan(
+            groups=groups,
+            heterozygous_variant_count=len(het_variants),
+            phase_component_count=component_count,
+            enumerated=False,
+            combinatorial_limit_exceeded=True,
+            haplotype_combinations_required=required_combinations,
+        )
+
+    groups = _emit_component_groups(
+        resolved_components,
+        het_variants,
+        het_by_fk,
+        homozygous_somatic,
+        homozygous_germline,
+        local_decisions,
+        conflict_pairs,
+        effective_seed_keys,
+        has_het_somatic_seed,
+        has_hom_somatic_seed,
     )
-    return groups
+    return HaplotypePlan(
+        groups=groups,
+        heterozygous_variant_count=len(het_variants),
+        phase_component_count=component_count,
+        enumerated=False,
+        combinatorial_limit_exceeded=False,
+        haplotype_combinations_required=len(groups),
+    )
+
+
+def group_candidate_haplotypes(
+    somatic: list[Variant],
+    germline: list[Variant],
+    seed_keys: set[str] | None = None,
+    decisions: PhaseDecisionSet | None = None,
+    *,
+    max_unknown_variants: int = DEFAULT_MAX_UNKNOWN_VARIANTS,
+    max_haplotype_combinations: int = DEFAULT_MAX_HAPLOTYPE_COMBINATIONS,
+) -> list[HaplotypeGroup]:
+    """Group transcript somatic/germline variants into candidate haplotypes."""
+
+    return plan_candidate_haplotypes(
+        somatic,
+        germline,
+        seed_keys,
+        decisions=decisions,
+        max_unknown_variants=max_unknown_variants,
+        max_haplotype_combinations=max_haplotype_combinations,
+    ).groups

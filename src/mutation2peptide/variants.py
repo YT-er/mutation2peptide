@@ -52,7 +52,7 @@ def gt_string(genotype: tuple[int | None, ...], phased: bool) -> str:
 
 def stable_phase_set(origin: str, phase_set: str) -> int:
     digest = hashlib.sha1(f"{origin}:{phase_set}".encode()).hexdigest()
-    return int(digest[:7], 16)
+    return 1_000_000_000 + (int(digest[:8], 16) % 1_000_000_000)
 
 
 def variant_sort_key(variant: Variant) -> tuple[int, int, str, str, str]:
@@ -77,6 +77,39 @@ def find_overlapping_variants(variants: Iterable[Variant]) -> set[str]:
             active = [item for item in active if item.end > record.start]
             for other in active:
                 if record.interval.overlaps(other.interval):
+                    rejected.update({record.key, other.key})
+            active.append(record)
+    return rejected
+
+
+def _variants_are_cis_overlapping_incompatible(first: Variant, second: Variant) -> bool:
+    if first.is_homozygous_alt or second.is_homozygous_alt:
+        return True
+    if (
+        first.origin == second.origin
+        and first.phased
+        and second.phased
+        and first.phase_set is not None
+        and first.phase_set == second.phase_set
+    ):
+        return bool(set(first.alt_haplotypes) & set(second.alt_haplotypes))
+    return False
+
+
+def find_incompatible_overlapping_variants(variants: Iterable[Variant]) -> set[str]:
+    rejected: set[str] = set()
+    by_contig: dict[str, list[Variant]] = {}
+    for variant in variants:
+        by_contig.setdefault(variant.contig, []).append(variant)
+    for records in by_contig.values():
+        records.sort(key=lambda item: (item.start, item.end, item.key))
+        active: list[Variant] = []
+        for record in records:
+            active = [item for item in active if item.end > record.start]
+            for other in active:
+                if record.interval.overlaps(
+                    other.interval
+                ) and _variants_are_cis_overlapping_incompatible(record, other):
                     rejected.update({record.key, other.key})
             active.append(record)
     return rejected
@@ -333,14 +366,18 @@ def _scan_normalized(path: Path, origin: VariantOrigin, rejections: list[Rejecti
 
 
 def _overlapping_normalized_keys(
-    paths: Iterable[Path],
+    paths_with_origins: Iterable[tuple[Path, VariantOrigin]],
     allowed_keys: set[str] | None = None,
 ) -> set[str]:
     import pysam
 
-    records: dict[str, tuple[str, Interval]] = {}
-    for path in paths:
+    records: dict[str, Variant] = {}
+    for path, origin in paths_with_origins:
         with pysam.VariantFile(str(path)) as vcf:
+            samples = list(vcf.header.samples)
+            if not samples:
+                continue
+            sample = samples[0]
             for record in vcf:
                 if not record.alts or len(record.alts) != 1:
                     continue
@@ -349,16 +386,27 @@ def _overlapping_normalized_keys(
                 key = f"{record.contig}:{record.pos}:{ref}>{alt}"
                 if allowed_keys is not None and key not in allowed_keys:
                     continue
-                records.setdefault(key, (record.contig, Interval(record.start, record.stop)))
-    rejected: set[str] = set()
-    ordered = sorted(records.items(), key=lambda item: (item[1][0], item[1][1], item[0]))
-    for index, (key, (contig, interval)) in enumerate(ordered):
-        for other_key, (other_contig, other_interval) in ordered[index + 1 :]:
-            if other_contig != contig or other_interval.start >= interval.end:
-                break
-            if interval.overlaps(other_interval):
-                rejected.update((key, other_key))
-    return rejected
+                call = record.samples[sample]
+                genotype = tuple(call.get("GT") or ())
+                if not genotype or any(allele is None for allele in genotype):
+                    continue
+                ps = call.get("PS")
+                records.setdefault(
+                    key,
+                    Variant(
+                        contig=record.contig,
+                        start=record.start,
+                        ref=ref,
+                        alt=alt,
+                        origin=origin,
+                        source_id=str(record.id or "."),
+                        source_sample=sample,
+                        genotype=tuple(int(allele) for allele in genotype),
+                        phased=call.phased,
+                        phase_set=str(ps) if ps is not None else None,
+                    ),
+                )
+    return find_incompatible_overlapping_variants(records.values())
 
 
 def _compress_vcf(source: Path, target: Path) -> None:
@@ -457,7 +505,10 @@ def normalize_pair(
                     Rejection("normalize", str(origin), key, "classification_conflict")
                 )
         overlapping = _overlapping_normalized_keys(
-            (somatic_normalized, germline_normalized),
+            (
+                (somatic_normalized, VariantOrigin.SOMATIC),
+                (germline_normalized, VariantOrigin.GERMLINE),
+            ),
             allowed_keys=(somatic_keys | germline_keys) - conflicts,
         )
         for key in sorted(overlapping):
